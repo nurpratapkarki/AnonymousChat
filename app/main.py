@@ -151,7 +151,8 @@ async def _restrict_other_connections(
             continue
         with contextlib.suppress(RuntimeError, WebSocketDisconnect):
             await _send_restriction(ws, retry_after)
-        await matchmaker.disconnect(ws)
+        with contextlib.suppress(RuntimeError, WebSocketDisconnect):
+            await matchmaker.disconnect(ws)
         with contextlib.suppress(RuntimeError, WebSocketDisconnect):
             await ws.close(code=CLOSE_POLICY)
 
@@ -164,7 +165,7 @@ async def reject_message(
 ) -> int | None:
     """Tell the sender their message was dropped."""
 
-    if limits.strikes.check():
+    if limits.strikes.check() > 0:
         return CLOSE_POLICY
 
     msg_id = frame.get("id")
@@ -420,7 +421,8 @@ async def ws_endpoint(ws: WebSocket) -> None:
         return
 
     finally:
-        await matchmaker.disconnect(ws)
+        with contextlib.suppress(RuntimeError, WebSocketDisconnect):
+            await matchmaker.disconnect(ws)
         ip_connections = connections_by_ip.get(ip)
         if ip_connections is not None:
             ip_connections.discard(ws)

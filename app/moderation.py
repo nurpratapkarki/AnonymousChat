@@ -253,20 +253,21 @@ def _normalise_for_filter(text: str) -> tuple[str, bool, bool]:
 
 def _rule_pattern(term: str) -> re.Pattern[str] | None:
     normalized, _, _ = _normalise_for_filter(term)
-    tokens = normalized.split()
+    tokens = [tok for tok in normalized.split() if tok]
     if not tokens:
         return None
-    patterns: list[str] = []
+    token_patterns: list[str] = []
     for token in tokens:
-        characters = []
-        for char in token:
-            suffix = "+" if "a" <= char <= "z" else ""
-            characters.append(re.escape(char) + suffix)
+        chars = [
+            re.escape(ch) + ("+" if "a" <= ch <= "z" else "")
+            for ch in token
+        ]
         # Allows f.u.c.k and f u c k without ignoring word boundaries.
-        patterns.append(r"(?:[\W_]*?)".join(characters))
-    # Phrases require a real separator between words, avoiding a match inside a
-    # concatenated unrelated word.
-    return re.compile(r"(?:[\W_]+)".join(patterns))
+        token_patterns.append(r"(?:[\W_]*?)".join(chars))
+    # Phrases require a separator between words so concatenated unrelated words
+    # do not accidentally match.
+    joined = r"(?:[\W_]+)".join(token_patterns)
+    return re.compile(rf"(?<!\w)(?:{joined})(?!\w)")
 
 
 class MessageFilter:
@@ -281,8 +282,10 @@ class MessageFilter:
         for rule in rules:
             for match in rule.finditer(text):
                 start, end = match.span()
-                if ((start == 0 or not _is_word_character(text[start - 1])) and
-                        (end == len(text) or not _is_word_character(text[end]))):
+                if (
+                    (start == 0 or not _is_word_character(text[start - 1]))
+                    and (end == len(text) or not _is_word_character(text[end]))
+                ):
                     return True
         return False
 
@@ -294,7 +297,11 @@ class MessageFilter:
             return FilterResult(True, False, "blocked_term", obfuscated, repeated, mixed_script)
         if self._matches(normalized, self.warning_rules):
             return FilterResult(False, True, "warning_term", obfuscated, repeated, mixed_script)
-        return FilterResult(obfuscated=obfuscated, repeated_characters=repeated, mixed_script=mixed_script)
+        return FilterResult(
+            obfuscated=obfuscated,
+            repeated_characters=repeated,
+            mixed_script=mixed_script,
+        )
 
 
 def contains_blocked_term(
@@ -346,7 +353,12 @@ class ModerationStore:
 
     def _new_connection(self) -> sqlite3.Connection:
         try:
-            db = sqlite3.connect(self.path, timeout=self.config.busy_timeout_ms / 1000, isolation_level=None)
+            db = sqlite3.connect(
+                self.path,
+                timeout=self.config.busy_timeout_ms / 1000,
+                isolation_level=None,
+                check_same_thread=(self.path != ":memory:"),
+            )
             db.row_factory = sqlite3.Row
             db.execute("PRAGMA foreign_keys = ON")
             db.execute(f"PRAGMA busy_timeout = {int(self.config.busy_timeout_ms)}")
@@ -389,94 +401,119 @@ class ModerationStore:
         with self._connection() as db:
             try:
                 db.execute("PRAGMA journal_mode = WAL")
-                db.execute("BEGIN IMMEDIATE")
-                db.execute("""CREATE TABLE IF NOT EXISTS schema_migrations (
-                    version INTEGER PRIMARY KEY, applied_at REAL NOT NULL)""")
-                # Kept as a read-compatible legacy table so an upgrade does
-                # not discard pre-existing bans while new records use the
-                # normalized moderation_bans table below.
-                db.execute("""CREATE TABLE IF NOT EXISTS ip_moderation (
-                    ip TEXT PRIMARY KEY, violations INTEGER NOT NULL,
-                    banned_until REAL NOT NULL)""")
-                # Preserve the old table and add columns rather than rewriting it.
-                db.execute("""CREATE TABLE IF NOT EXISTS message_events (
-                    id INTEGER PRIMARY KEY, ip TEXT NOT NULL,
-                    event_type TEXT NOT NULL DEFAULT 'accepted', fingerprint TEXT,
-                    occurred_at REAL NOT NULL)""")
-                columns = {row["name"] for row in db.execute("PRAGMA table_info(message_events)")}
-                if "event_type" not in columns:
-                    db.execute("ALTER TABLE message_events ADD COLUMN event_type TEXT NOT NULL DEFAULT 'accepted'")
-                if "fingerprint" not in columns:
-                    db.execute("ALTER TABLE message_events ADD COLUMN fingerprint TEXT")
-                # Do not use executescript here: sqlite3 implicitly commits
-                # before it runs one, which would weaken migration atomicity.
-                for statement in """
-                    CREATE INDEX IF NOT EXISTS message_events_ip_type_time
-                      ON message_events (ip, event_type, occurred_at);
-                    CREATE INDEX IF NOT EXISTS message_events_ip_fingerprint_time
-                      ON message_events (ip, fingerprint, occurred_at);
-                    CREATE INDEX IF NOT EXISTS message_events_time ON message_events (occurred_at);
-                    CREATE TABLE IF NOT EXISTS connection_events (
-                      id INTEGER PRIMARY KEY, ip TEXT NOT NULL, event_type TEXT NOT NULL, occurred_at REAL NOT NULL);
-                    CREATE INDEX IF NOT EXISTS connection_events_ip_type_time
-                      ON connection_events (ip, event_type, occurred_at);
-                    CREATE INDEX IF NOT EXISTS connection_events_time ON connection_events (occurred_at);
-                    CREATE TABLE IF NOT EXISTS moderation_violations (
-                      id INTEGER PRIMARY KEY, ip TEXT NOT NULL, event_type TEXT NOT NULL,
-                      reason TEXT NOT NULL, occurred_at REAL NOT NULL);
-                    CREATE INDEX IF NOT EXISTS violations_ip_time ON moderation_violations (ip, occurred_at);
-                    CREATE TABLE IF NOT EXISTS ip_moderation_state (
-                      ip TEXT PRIMARY KEY, cooldown_until REAL, updated_at REAL NOT NULL);
-                    CREATE TABLE IF NOT EXISTS moderation_bans (
-                      id INTEGER PRIMARY KEY, ip TEXT NOT NULL, starts_at REAL NOT NULL, ends_at REAL,
-                      reason TEXT NOT NULL, source TEXT NOT NULL, created_at REAL NOT NULL,
-                      revoked_at REAL, expired_logged_at REAL);
-                    CREATE INDEX IF NOT EXISTS bans_ip_active ON moderation_bans (ip, revoked_at, ends_at);
-                    CREATE TABLE IF NOT EXISTS moderation_audit_events (
-                      event_id TEXT PRIMARY KEY, ip TEXT NOT NULL, event_type TEXT NOT NULL,
-                      reason TEXT NOT NULL, occurred_at REAL NOT NULL, duration REAL,
-                      source TEXT NOT NULL, metadata_json TEXT NOT NULL DEFAULT '{}');
-                    CREATE INDEX IF NOT EXISTS audit_ip_time ON moderation_audit_events (ip, occurred_at);
-                    CREATE INDEX IF NOT EXISTS audit_time ON moderation_audit_events (occurred_at);
-                    CREATE TABLE IF NOT EXISTS suspicion_scores (
-                      ip TEXT PRIMARY KEY, score REAL NOT NULL, updated_at REAL NOT NULL);
-                """.split(";"):
-                    if statement.strip():
-                        db.execute(statement)
-                db.execute("INSERT OR IGNORE INTO schema_migrations VALUES (?, ?)", (1, self.clock()))
-                db.commit()
             except sqlite3.Error as exc:
-                if db.in_transaction:
-                    db.rollback()
                 raise ModerationStorageError("moderation schema initialization failed") from exc
+
+        with self._write() as db:
+            db.execute("""CREATE TABLE IF NOT EXISTS schema_migrations (
+                version INTEGER PRIMARY KEY, applied_at REAL NOT NULL)""")
+            # Kept as a read-compatible legacy table so an upgrade does
+            # not discard pre-existing bans while new records use the
+            # normalized moderation_bans table below.
+            db.execute("""CREATE TABLE IF NOT EXISTS ip_moderation (
+                ip TEXT PRIMARY KEY, violations INTEGER NOT NULL,
+                banned_until REAL NOT NULL)""")
+            # Preserve the old table and add columns rather than rewriting it.
+            db.execute("""CREATE TABLE IF NOT EXISTS message_events (
+                id INTEGER PRIMARY KEY, ip TEXT NOT NULL,
+                event_type TEXT NOT NULL DEFAULT 'accepted', fingerprint TEXT,
+                occurred_at REAL NOT NULL)""")
+            columns = {row["name"] for row in db.execute("PRAGMA table_info(message_events)")}
+            if "event_type" not in columns:
+                db.execute("ALTER TABLE message_events ADD COLUMN event_type TEXT NOT NULL DEFAULT 'accepted'")
+            if "fingerprint" not in columns:
+                db.execute("ALTER TABLE message_events ADD COLUMN fingerprint TEXT")
+            # Do not use executescript here: sqlite3 implicitly commits
+            # before it runs one, which would weaken migration atomicity.
+            for statement in """
+                CREATE INDEX IF NOT EXISTS message_events_ip_type_time
+                  ON message_events (ip, event_type, occurred_at);
+                CREATE INDEX IF NOT EXISTS message_events_ip_fingerprint_time
+                  ON message_events (ip, fingerprint, occurred_at);
+                CREATE INDEX IF NOT EXISTS message_events_time ON message_events (occurred_at);
+                CREATE TABLE IF NOT EXISTS connection_events (
+                  id INTEGER PRIMARY KEY, ip TEXT NOT NULL, event_type TEXT NOT NULL, occurred_at REAL NOT NULL);
+                CREATE INDEX IF NOT EXISTS connection_events_ip_type_time
+                  ON connection_events (ip, event_type, occurred_at);
+                CREATE INDEX IF NOT EXISTS connection_events_time ON connection_events (occurred_at);
+                CREATE TABLE IF NOT EXISTS moderation_violations (
+                  id INTEGER PRIMARY KEY, ip TEXT NOT NULL, event_type TEXT NOT NULL,
+                  reason TEXT NOT NULL, occurred_at REAL NOT NULL);
+                CREATE INDEX IF NOT EXISTS violations_ip_time ON moderation_violations (ip, occurred_at);
+                CREATE TABLE IF NOT EXISTS ip_moderation_state (
+                  ip TEXT PRIMARY KEY, cooldown_until REAL, updated_at REAL NOT NULL);
+                CREATE TABLE IF NOT EXISTS moderation_bans (
+                  id INTEGER PRIMARY KEY, ip TEXT NOT NULL, starts_at REAL NOT NULL, ends_at REAL,
+                  reason TEXT NOT NULL, source TEXT NOT NULL, created_at REAL NOT NULL,
+                  revoked_at REAL, expired_logged_at REAL);
+                CREATE INDEX IF NOT EXISTS bans_ip_active ON moderation_bans (ip, revoked_at, ends_at);
+                CREATE TABLE IF NOT EXISTS moderation_audit_events (
+                  event_id TEXT PRIMARY KEY, ip TEXT NOT NULL, event_type TEXT NOT NULL,
+                  reason TEXT NOT NULL, occurred_at REAL NOT NULL, duration REAL,
+                  source TEXT NOT NULL, metadata_json TEXT NOT NULL DEFAULT '{}');
+                CREATE INDEX IF NOT EXISTS audit_ip_time ON moderation_audit_events (ip, occurred_at);
+                CREATE INDEX IF NOT EXISTS audit_time ON moderation_audit_events (occurred_at);
+                CREATE TABLE IF NOT EXISTS suspicion_scores (
+                  ip TEXT PRIMARY KEY, score REAL NOT NULL, updated_at REAL NOT NULL);
+            """.split(";"):
+                if statement.strip():
+                    db.execute(statement)
+            db.execute("INSERT OR IGNORE INTO schema_migrations VALUES (?, ?)", (1, self.clock()))
 
     @staticmethod
     def _metadata(metadata: Mapping[str, Any] | None) -> str:
         return json.dumps(metadata or {}, sort_keys=True, separators=(",", ":"), default=str)
 
-    def _audit(self, db: sqlite3.Connection, ip: str, event_type: str, reason: str, now: float,
-               *, duration: float | None = None, source: str = "automatic",
-               metadata: Mapping[str, Any] | None = None) -> None:
-        db.execute("""INSERT INTO moderation_audit_events
+    def _audit(
+        self,
+        db: sqlite3.Connection,
+        ip: str,
+        event_type: str,
+        reason: str,
+        now: float,
+        *,
+        duration: float | None = None,
+        source: str = "automatic",
+        metadata: Mapping[str, Any] | None = None,
+    ) -> None:
+        db.execute(
+            """INSERT INTO moderation_audit_events
             (event_id, ip, event_type, reason, occurred_at, duration, source, metadata_json)
             VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
-            (str(uuid.uuid4()), ip, event_type, reason, now, duration, source, self._metadata(metadata)))
+            (str(uuid.uuid4()), ip, event_type, reason, now, duration, source, self._metadata(metadata)),
+        )
 
     def _expire_bans(self, db: sqlite3.Connection, ip: str, now: float) -> None:
-        rows = db.execute("""SELECT id, starts_at, ends_at FROM moderation_bans
+        rows = db.execute(
+            """SELECT id, starts_at, ends_at FROM moderation_bans
             WHERE ip = ? AND revoked_at IS NULL AND ends_at IS NOT NULL
-              AND ends_at <= ? AND expired_logged_at IS NULL""", (ip, now)).fetchall()
+              AND ends_at <= ? AND expired_logged_at IS NULL""",
+            (ip, now),
+        ).fetchall()
         for row in rows:
             db.execute("UPDATE moderation_bans SET expired_logged_at = ? WHERE id = ?", (now, row["id"]))
-            self._audit(db, ip, "ban_expired", "temporary_ban_expired", now,
-                        duration=float(row["ends_at"]) - float(row["starts_at"]))
+            self._audit(
+                db,
+                ip,
+                "ban_expired",
+                "temporary_ban_expired",
+                now,
+                duration=float(row["ends_at"]) - float(row["starts_at"]),
+            )
 
     def _active_ban_until(self, db: sqlite3.Connection, ip: str, now: float) -> float | None:
         self._expire_bans(db, ip, now)
-        row = db.execute("""SELECT SUM(CASE WHEN ends_at IS NULL THEN 1 ELSE 0 END) AS permanent_count,
+        row = db.execute(
+            """SELECT SUM(CASE WHEN ends_at IS NULL THEN 1 ELSE 0 END) AS permanent_count,
             MAX(ends_at) AS latest_end FROM moderation_bans
-            WHERE ip = ? AND revoked_at IS NULL AND (ends_at IS NULL OR ends_at > ?)""", (ip, now)).fetchone()
-        active = float("inf") if row["permanent_count"] else (float(row["latest_end"]) if row["latest_end"] else None)
+            WHERE ip = ? AND revoked_at IS NULL AND (ends_at IS NULL OR ends_at > ?)""",
+            (ip, now),
+        ).fetchone()
+        active = (
+            float("inf")
+            if row["permanent_count"]
+            else (float(row["latest_end"]) if row["latest_end"] is not None else None)
+        )
         # Old installations used this table. Keep its records intact and honour
         # an unexpired legacy ban during upgrade.
         legacy = db.execute("SELECT banned_until FROM ip_moderation WHERE ip = ?", (ip,)).fetchone()
@@ -492,16 +529,26 @@ class ModerationStore:
 
     def _cooldown_until(self, db: sqlite3.Connection, ip: str, now: float) -> float | None:
         row = db.execute("SELECT cooldown_until FROM ip_moderation_state WHERE ip = ?", (ip,)).fetchone()
-        if row and row["cooldown_until"] is not None and row["cooldown_until"] > now:
+        if row and row["cooldown_until"] is not None and float(row["cooldown_until"]) > now:
             return float(row["cooldown_until"])
         return None
 
     def _set_cooldown(self, db: sqlite3.Connection, ip: str, until: float, now: float) -> None:
-        db.execute("""INSERT INTO ip_moderation_state (ip, cooldown_until, updated_at) VALUES (?, ?, ?)
+        db.execute(
+            """INSERT INTO ip_moderation_state (ip, cooldown_until, updated_at) VALUES (?, ?, ?)
             ON CONFLICT(ip) DO UPDATE SET cooldown_until = MAX(COALESCE(cooldown_until, 0), excluded.cooldown_until),
-                updated_at = excluded.updated_at""", (ip, until, now))
+                updated_at = excluded.updated_at""",
+            (ip, until, now),
+        )
 
-    def _score(self, db: sqlite3.Connection, ip: str, weight: float, reason: str, now: float) -> tuple[float, bool]:
+    def _score(
+        self,
+        db: sqlite3.Connection,
+        ip: str,
+        weight: float,
+        reason: str,
+        now: float,
+    ) -> tuple[float, bool]:
         row = db.execute("SELECT score, updated_at FROM suspicion_scores WHERE ip = ?", (ip,)).fetchone()
         if row is None:
             previous = 0.0
@@ -509,11 +556,20 @@ class ModerationStore:
             elapsed = max(0.0, now - float(row["updated_at"]))
             previous = max(0.0, float(row["score"]) - elapsed / self.config.suspicion_decay_window)
         score = previous + weight
-        db.execute("""INSERT INTO suspicion_scores (ip, score, updated_at) VALUES (?, ?, ?)
-            ON CONFLICT(ip) DO UPDATE SET score = excluded.score, updated_at = excluded.updated_at""", (ip, score, now))
+        db.execute(
+            """INSERT INTO suspicion_scores (ip, score, updated_at) VALUES (?, ?, ?)
+            ON CONFLICT(ip) DO UPDATE SET score = excluded.score, updated_at = excluded.updated_at""",
+            (ip, score, now),
+        )
         review = score >= self.config.suspicious_score_threshold
-        self._audit(db, ip, "suspicious_behavior", reason, now,
-                    metadata={"weight": weight, "score": round(score, 3), "review_required": review})
+        self._audit(
+            db,
+            ip,
+            "suspicious_behavior",
+            reason,
+            now,
+            metadata={"weight": weight, "score": round(score, 3), "review_required": review},
+        )
         return score, review
 
     def record_suspicion(self, ip: str, result: FilterResult) -> bool:
@@ -533,20 +589,35 @@ class ModerationStore:
                 review = review or reached
         return review
 
-    def _record_rejection(self, db: sqlite3.Connection, table: str, ip: str, event_type: str,
-                          now: float, fingerprint: str | None = None) -> float | None:
+    def _record_rejection(
+        self,
+        db: sqlite3.Connection,
+        table: str,
+        ip: str,
+        event_type: str,
+        now: float,
+        fingerprint: str | None = None,
+    ) -> float | None:
         if table == "message_events":
-            db.execute("INSERT INTO message_events (ip, event_type, fingerprint, occurred_at) VALUES (?, ?, ?, ?)",
-                       (ip, event_type, fingerprint, now))
-            count = db.execute("""SELECT COUNT(*) AS count FROM message_events
+            db.execute(
+                "INSERT INTO message_events (ip, event_type, fingerprint, occurred_at) VALUES (?, ?, ?, ?)",
+                (ip, event_type, fingerprint, now),
+            )
+            count = db.execute(
+                """SELECT COUNT(*) AS count FROM message_events
                 WHERE ip = ? AND event_type LIKE '%rejected' AND occurred_at > ?""",
-                (ip, now - self.config.cooldown_rejection_window)).fetchone()["count"]
+                (ip, now - self.config.cooldown_rejection_window),
+            ).fetchone()["count"]
         else:
-            db.execute("INSERT INTO connection_events (ip, event_type, occurred_at) VALUES (?, ?, ?)",
-                       (ip, event_type, now))
-            count = db.execute("""SELECT COUNT(*) AS count FROM connection_events
+            db.execute(
+                "INSERT INTO connection_events (ip, event_type, occurred_at) VALUES (?, ?, ?)",
+                (ip, event_type, now),
+            )
+            count = db.execute(
+                """SELECT COUNT(*) AS count FROM connection_events
                 WHERE ip = ? AND event_type LIKE '%rejected' AND occurred_at > ?""",
-                (ip, now - self.config.cooldown_rejection_window)).fetchone()["count"]
+                (ip, now - self.config.cooldown_rejection_window),
+            ).fetchone()["count"]
         existing_cooldown = self._cooldown_until(db, ip, now)
         if existing_cooldown is not None:
             # Rejected retries are recorded, but cannot prolong an existing
@@ -556,8 +627,21 @@ class ModerationStore:
             return None
         until = now + self.config.cooldown_duration
         self._set_cooldown(db, ip, until, now)
-        self._score(db, ip, self.config.suspicious_rate_rejection_weight, "repeated_rate_limit_rejections", now)
-        self._audit(db, ip, "cooldown", "repeated_rate_limit_rejections", now, duration=self.config.cooldown_duration)
+        self._score(
+            db,
+            ip,
+            self.config.suspicious_rate_rejection_weight,
+            "repeated_rate_limit_rejections",
+            now,
+        )
+        self._audit(
+            db,
+            ip,
+            "cooldown",
+            "repeated_rate_limit_rejections",
+            now,
+            duration=self.config.cooldown_duration,
+        )
         return until
 
     @staticmethod
@@ -573,18 +657,27 @@ class ModerationStore:
             cooldown = self._cooldown_until(db, ip, now)
             if cooldown is not None:
                 self._record_rejection(db, "message_events", ip, "cooldown_rejected", now, fingerprint)
-                self._audit(db, ip, "rate_limit_rejection", "cooldown_active", now, duration=cooldown - now)
-                return RateLimitResult(False, cooldown - now, "cooldown", True)
+                remaining = max(0.0, cooldown - now)
+                self._audit(db, ip, "rate_limit_rejection", "cooldown_active", now, duration=remaining)
+                return RateLimitResult(False, remaining, "cooldown", True)
             earliest = now - max(self.config.minute_window, self.config.duplicate_window)
-            hits = db.execute("""SELECT occurred_at FROM message_events WHERE ip = ? AND event_type = 'accepted'
-                AND occurred_at > ? ORDER BY occurred_at""", (ip, earliest)).fetchall()
+            hits = db.execute(
+                """SELECT occurred_at FROM message_events WHERE ip = ? AND event_type = 'accepted'
+                AND occurred_at > ? ORDER BY occurred_at""",
+                (ip, earliest),
+            ).fetchall()
             burst = [row for row in hits if float(row["occurred_at"]) > now - self.config.message_burst_window]
-            duplicate = db.execute("""SELECT occurred_at FROM message_events WHERE ip = ? AND event_type = 'accepted'
+            duplicate = db.execute(
+                """SELECT occurred_at FROM message_events WHERE ip = ? AND event_type = 'accepted'
                 AND fingerprint = ? AND occurred_at > ? ORDER BY occurred_at""",
-                (ip, fingerprint, now - self.config.duplicate_window)).fetchall()
+                (ip, fingerprint, now - self.config.duplicate_window),
+            ).fetchall()
             wait, reason = 0.0, None
             if len(burst) >= self.config.message_burst_limit:
-                wait, reason = self._retry_after(burst, self.config.message_burst_limit, self.config.message_burst_window, now), "burst"
+                wait, reason = (
+                    self._retry_after(burst, self.config.message_burst_limit, self.config.message_burst_window, now),
+                    "burst",
+                )
             if len(hits) >= self.config.messages_per_minute:
                 candidate = self._retry_after(hits, self.config.messages_per_minute, self.config.minute_window, now)
                 if candidate >= wait:
@@ -596,12 +689,20 @@ class ModerationStore:
             if wait > 0:
                 event_type = "duplicate_rejected" if reason == "duplicate" else "rate_rejected"
                 cooldown_until = self._record_rejection(db, "message_events", ip, event_type, now, fingerprint)
-                retry = max(wait, (cooldown_until - now) if cooldown_until else 0.0)
-                self._audit(db, ip, "duplicate_message_rejection" if reason == "duplicate" else "rate_limit_rejection",
-                            reason or "rate_limit", now, duration=retry)
+                retry = max(wait, max(0.0, (cooldown_until - now)) if cooldown_until is not None else 0.0)
+                self._audit(
+                    db,
+                    ip,
+                    "duplicate_message_rejection" if reason == "duplicate" else "rate_limit_rejection",
+                    reason or "rate_limit",
+                    now,
+                    duration=retry,
+                )
                 return RateLimitResult(False, retry, reason, cooldown_until is not None)
-            db.execute("INSERT INTO message_events (ip, event_type, fingerprint, occurred_at) VALUES (?, 'accepted', ?, ?)",
-                       (ip, fingerprint, now))
+            db.execute(
+                "INSERT INTO message_events (ip, event_type, fingerprint, occurred_at) VALUES (?, 'accepted', ?, ?)",
+                (ip, fingerprint, now),
+            )
             self._maybe_cleanup(db, now)
             return RateLimitResult(True)
 
@@ -613,9 +714,12 @@ class ModerationStore:
         with self._write() as db:
             cooldown = self._cooldown_until(db, ip, now)
             if cooldown is not None:
-                return cooldown - now
-            hits = db.execute("""SELECT occurred_at FROM message_events WHERE ip = ? AND event_type = 'accepted'
-                AND occurred_at > ? ORDER BY occurred_at""", (ip, now - self.config.minute_window)).fetchall()
+                return max(0.0, cooldown - now)
+            hits = db.execute(
+                """SELECT occurred_at FROM message_events WHERE ip = ? AND event_type = 'accepted'
+                AND occurred_at > ? ORDER BY occurred_at""",
+                (ip, now - self.config.minute_window),
+            ).fetchall()
             burst = [row for row in hits if float(row["occurred_at"]) > now - self.config.message_burst_window]
             wait = 0.0
             if len(burst) >= self.config.message_burst_limit:
@@ -625,7 +729,10 @@ class ModerationStore:
             if wait:
                 self._record_rejection(db, "message_events", ip, "rate_rejected", now)
                 return wait
-            db.execute("INSERT INTO message_events (ip, event_type, occurred_at) VALUES (?, 'accepted', ?)", (ip, now))
+            db.execute(
+                "INSERT INTO message_events (ip, event_type, occurred_at) VALUES (?, 'accepted', ?)",
+                (ip, now),
+            )
             self._maybe_cleanup(db, now)
             return 0.0
 
@@ -638,17 +745,31 @@ class ModerationStore:
             cooldown = self._cooldown_until(db, ip, now)
             if cooldown is not None:
                 self._record_rejection(db, "connection_events", ip, "cooldown_rejected", now)
-                self._audit(db, ip, "rate_limit_rejection", "connection_cooldown_active", now, duration=cooldown - now)
-                return RateLimitResult(False, cooldown - now, "connection_cooldown", True)
-            hits = db.execute("""SELECT occurred_at FROM connection_events WHERE ip = ? AND event_type = 'accepted'
-                AND occurred_at > ? ORDER BY occurred_at""", (ip, now - self.config.connection_window)).fetchall()
+                remaining = max(0.0, cooldown - now)
+                self._audit(
+                    db,
+                    ip,
+                    "rate_limit_rejection",
+                    "connection_cooldown_active",
+                    now,
+                    duration=remaining,
+                )
+                return RateLimitResult(False, remaining, "connection_cooldown", True)
+            hits = db.execute(
+                """SELECT occurred_at FROM connection_events WHERE ip = ? AND event_type = 'accepted'
+                AND occurred_at > ? ORDER BY occurred_at""",
+                (ip, now - self.config.connection_window),
+            ).fetchall()
             if len(hits) >= self.config.connection_limit:
                 wait = self._retry_after(hits, self.config.connection_limit, self.config.connection_window, now)
                 cooldown_until = self._record_rejection(db, "connection_events", ip, "rate_rejected", now)
-                retry = max(wait, (cooldown_until - now) if cooldown_until else 0.0)
+                retry = max(wait, max(0.0, (cooldown_until - now)) if cooldown_until is not None else 0.0)
                 self._audit(db, ip, "rate_limit_rejection", "connection_limit", now, duration=retry)
                 return RateLimitResult(False, retry, "connection", cooldown_until is not None)
-            db.execute("INSERT INTO connection_events (ip, event_type, occurred_at) VALUES (?, 'accepted', ?)", (ip, now))
+            db.execute(
+                "INSERT INTO connection_events (ip, event_type, occurred_at) VALUES (?, 'accepted', ?)",
+                (ip, now),
+            )
             self._maybe_cleanup(db, now)
             return RateLimitResult(True)
 
@@ -662,14 +783,24 @@ class ModerationStore:
                 duration = candidate
         return duration
 
-    def _apply_ban(self, db: sqlite3.Connection, ip: str, now: float, duration: float | None,
-                   reason: str, source: str) -> float | None:
+    def _apply_ban(
+        self,
+        db: sqlite3.Connection,
+        ip: str,
+        now: float,
+        duration: float | None,
+        reason: str,
+        source: str,
+    ) -> float | None:
         active, candidate = self._active_ban_until(db, ip, now), (None if duration is None else now + duration)
         # Never silently shorten an active longer or permanent ban.
         if active == float("inf") or (candidate is not None and active is not None and active >= candidate):
             return active
-        db.execute("""INSERT INTO moderation_bans (ip, starts_at, ends_at, reason, source, created_at)
-            VALUES (?, ?, ?, ?, ?, ?)""", (ip, now, candidate, reason, source, now))
+        db.execute(
+            """INSERT INTO moderation_bans (ip, starts_at, ends_at, reason, source, created_at)
+            VALUES (?, ?, ?, ?, ?, ?)""",
+            (ip, now, candidate, reason, source, now),
+        )
         event_type = "permanent_ban" if candidate is None else ("manual_ban" if source == "manual" else "temporary_ban")
         self._audit(db, ip, event_type, reason, now, duration=duration, source=source)
         return float("inf") if candidate is None else candidate
@@ -695,12 +826,31 @@ class ModerationStore:
                     VALUES (?, 'content_rejected', ?, ?)""",
                     (ip, message_fingerprint, now),
                 )
-            db.execute("""INSERT INTO moderation_violations (ip, event_type, reason, occurred_at)
-                VALUES (?, 'content_violation', ?, ?)""", (ip, reason, now))
-            count = int(db.execute("SELECT COUNT(*) AS count FROM moderation_violations WHERE ip = ? AND occurred_at > ?",
-                (ip, now - self.config.violation_window)).fetchone()["count"])
-            self._audit(db, ip, "blocked_message" if reason == "blocked_term" else "warning_issued", reason, now)
-            _, review = self._score(db, ip, self.config.suspicious_blocked_attempt_weight, "moderation_violation", now)
+            db.execute(
+                """INSERT INTO moderation_violations (ip, event_type, reason, occurred_at)
+                VALUES (?, 'content_violation', ?, ?)""",
+                (ip, reason, now),
+            )
+            count = int(
+                db.execute(
+                    "SELECT COUNT(*) AS count FROM moderation_violations WHERE ip = ? AND occurred_at > ?",
+                    (ip, now - self.config.violation_window),
+                ).fetchone()["count"]
+            )
+            self._audit(
+                db,
+                ip,
+                "blocked_message" if reason == "blocked_term" else "warning_issued",
+                reason,
+                now,
+            )
+            _, review = self._score(
+                db,
+                ip,
+                self.config.suspicious_blocked_attempt_weight,
+                "moderation_violation",
+                now,
+            )
             duration = self._ban_duration(count)
             banned_until = self._apply_ban(db, ip, now, duration, reason, "automatic") if duration is not None else None
             self._maybe_cleanup(db, now)
@@ -726,8 +876,11 @@ class ModerationStore:
         ip = self._canonical_ip(ip)
         now = self.clock()
         with self._write() as db:
-            db.execute("""UPDATE moderation_bans SET revoked_at = ? WHERE ip = ? AND revoked_at IS NULL
-                AND (ends_at IS NULL OR ends_at > ?)""", (now, ip, now))
+            db.execute(
+                """UPDATE moderation_bans SET revoked_at = ? WHERE ip = ? AND revoked_at IS NULL
+                AND (ends_at IS NULL OR ends_at > ?)""",
+                (now, ip, now),
+            )
             # Retain legacy row but ensure it no longer enforces a ban.
             db.execute("UPDATE ip_moderation SET banned_until = ? WHERE ip = ?", (now, ip))
             self._audit(db, ip, "manual_unban", reason, now, source="manual")
@@ -737,7 +890,9 @@ class ModerationStore:
 
         now = self.clock()
         with self._write() as db:
-            return self._cleanup(db, now)
+            deleted = self._cleanup(db, now)
+            self._last_cleanup = now
+            return deleted
 
     def _maybe_cleanup(self, db: sqlite3.Connection, now: float) -> None:
         if now - self._last_cleanup >= self.config.cleanup_interval:
@@ -745,7 +900,8 @@ class ModerationStore:
             self._last_cleanup = now
 
     def _cleanup(self, db: sqlite3.Connection, now: float) -> dict[str, int]:
-        cutoff, deleted = now - self.config.retention_seconds, {}
+        cutoff = now - self.config.retention_seconds
+        deleted: dict[str, int] = {}
         deleted["message_events"] = db.execute(
             "DELETE FROM message_events WHERE occurred_at < ?", (cutoff,)
         ).rowcount
@@ -758,10 +914,16 @@ class ModerationStore:
         deleted["moderation_audit_events"] = db.execute(
             "DELETE FROM moderation_audit_events WHERE occurred_at < ?", (cutoff,)
         ).rowcount
+        deleted["suspicion_scores"] = db.execute(
+            "DELETE FROM suspicion_scores WHERE updated_at < ?", (cutoff,)
+        ).rowcount
         # Expired/revoked historical bans can be pruned; active ones cannot.
-        deleted["moderation_bans"] = db.execute("""DELETE FROM moderation_bans
+        deleted["moderation_bans"] = db.execute(
+            """DELETE FROM moderation_bans
             WHERE (revoked_at IS NOT NULL AND revoked_at < ?)
-               OR (ends_at IS NOT NULL AND ends_at < ? AND expired_logged_at IS NOT NULL)""", (cutoff, cutoff)).rowcount
+               OR (ends_at IS NOT NULL AND ends_at < ? AND expired_logged_at IS NOT NULL)""",
+            (cutoff, cutoff),
+        ).rowcount
         return deleted
 
 
@@ -779,16 +941,24 @@ class ModerationEngine:
             return None
         if until == float("inf"):
             return ModerationDecision(False, banned=True, reason="banned")
-        return ModerationDecision(False, banned=True, reason="banned",
-                                 retry_after=max(1.0, until - self.store.clock()))
+        return ModerationDecision(
+            False,
+            banned=True,
+            reason="banned",
+            retry_after=max(1.0, until - self.store.clock()),
+        )
 
     def check_connection(self, ip: str) -> ModerationDecision:
         ban = self.check_ban(ip)
         if ban is not None:
             return ban
         rate = self.store.check_connection(ip)
-        return ModerationDecision(rate.allowed, rate_limited=not rate.allowed,
-                                 reason=rate.reason, retry_after=rate.retry_after)
+        return ModerationDecision(
+            rate.allowed,
+            rate_limited=not rate.allowed,
+            reason=rate.reason,
+            retry_after=rate.retry_after,
+        )
 
     def evaluate_message(self, ip: str, text: str) -> ModerationDecision:
         """Evaluate content first, then persistent anti-spam controls.
@@ -807,25 +977,51 @@ class ModerationEngine:
         if len(text) > self.config.max_filter_input:
             return ModerationDecision(False, blocked=True, reason="filter_input_too_long")
         filtered = self.filter.evaluate(text)
-        review = self.store.record_suspicion(ip, filtered)
+        review = False
+        if filtered.blocked or filtered.warning or filtered.suspicious:
+            review = self.store.record_suspicion(ip, filtered)
         if filtered.blocked:
             violation = self.store.record_violation_detail(ip, "blocked_term", _fingerprint(text))
             retry = 0.0 if violation.banned_until is None else max(1.0, violation.banned_until - self.store.clock())
-            return ModerationDecision(False, warning=violation.banned_until is None, blocked=True,
-                banned=violation.banned_until is not None, reason="blocked_term", retry_after=retry,
-                violation_count=violation.count, review_required=review or violation.review_required)
+            return ModerationDecision(
+                False,
+                warning=violation.banned_until is None,
+                blocked=True,
+                banned=violation.banned_until is not None,
+                reason="blocked_term",
+                retry_after=retry,
+                violation_count=violation.count,
+                review_required=review or violation.review_required,
+            )
         if filtered.warning:
             rate = self.store.check_message(ip, text)
             if not rate.allowed:
-                return ModerationDecision(False, rate_limited=True, reason=rate.reason,
-                    retry_after=rate.retry_after, review_required=review)
+                return ModerationDecision(
+                    False,
+                    rate_limited=True,
+                    reason=rate.reason,
+                    retry_after=rate.retry_after,
+                    review_required=review,
+                )
             violation = self.store.record_violation_detail(ip, "warning_term")
             # Preserve established UX: this frame delivers, then a resulting
             # escalation closes the session if required.
-            return ModerationDecision(True, warning=True, banned=violation.banned_until is not None,
-                reason="warning_term", retry_after=0.0 if violation.banned_until is None else max(
-                    1.0, violation.banned_until - self.store.clock()), violation_count=violation.count,
-                review_required=review or violation.review_required)
+            return ModerationDecision(
+                True,
+                warning=True,
+                banned=violation.banned_until is not None,
+                reason="warning_term",
+                retry_after=0.0 if violation.banned_until is None else max(
+                    1.0, violation.banned_until - self.store.clock()
+                ),
+                violation_count=violation.count,
+                review_required=review or violation.review_required,
+            )
         rate = self.store.check_message(ip, text)
-        return ModerationDecision(rate.allowed, rate_limited=not rate.allowed,
-            reason=rate.reason, retry_after=rate.retry_after, review_required=review)
+        return ModerationDecision(
+            rate.allowed,
+            rate_limited=not rate.allowed,
+            reason=rate.reason,
+            retry_after=rate.retry_after,
+            review_required=review,
+        )
