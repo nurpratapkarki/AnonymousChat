@@ -1,0 +1,167 @@
+import pytest
+from fastapi.testclient import TestClient
+from starlette.websockets import WebSocketDisconnect
+
+from app import main
+from app.matchmaker import Matchmaker
+
+
+@pytest.fixture
+def client(monkeypatch):
+    monkeypatch.setattr(main, "matchmaker", Matchmaker())
+    # Context manager form keeps every connection on one event loop.
+    with TestClient(main.app) as c:
+        yield c
+
+
+def pair(client, stack):
+    """Open two sockets and return them paired, with the greetings consumed."""
+    a = stack.enter_context(client.websocket_connect("/ws"))
+    assert a.receive_json()["event"] == "waiting"
+    b = stack.enter_context(client.websocket_connect("/ws"))
+    assert b.receive_json()["event"] == "connected"
+    assert a.receive_json()["event"] == "connected"
+    return a, b
+
+
+@pytest.fixture
+def stack():
+    import contextlib
+
+    with contextlib.ExitStack() as s:
+        yield s
+
+
+def test_index_served(client, monkeypatch, tmp_path):
+    page = tmp_path / "index.html"
+    page.write_text("<h1>hi</h1>")
+    monkeypatch.setattr(main, "INDEX_FILE", page)
+    r = client.get("/")
+    assert r.status_code == 200 and "<h1>hi</h1>" in r.text
+
+
+def test_pair_and_relay(client, stack):
+    a, b = pair(client, stack)
+    a.send_json({"type": "msg", "text": "hi"})
+    assert b.receive_json() == {"type": "msg", "text": "hi"}
+    b.send_json({"type": "msg", "text": "hello"})
+    assert a.receive_json() == {"type": "msg", "text": "hello"}
+
+
+def test_message_without_partner(client, stack):
+    a = stack.enter_context(client.websocket_connect("/ws"))
+    assert a.receive_json()["event"] == "waiting"
+    a.send_json({"type": "msg", "text": "anyone?"})
+    assert a.receive_json()["event"] == "no_partner"
+
+
+def test_typing_reaches_partner_not_sender(client, stack):
+    a, b = pair(client, stack)
+    a.send_json({"type": "typing"})
+    assert b.receive_json() == {"type": "typing"}
+    # If a had received an echo, it would arrive before this message.
+    b.send_json({"type": "msg", "text": "yo"})
+    assert a.receive_json() == {"type": "msg", "text": "yo"}
+
+
+def test_next_frame_rematches(client, stack):
+    a, b = pair(client, stack)
+    a.send_json({"type": "next"})
+    assert b.receive_json()["event"] == "partner_left"
+    assert a.receive_json()["event"] == "waiting"
+
+
+def test_typed_slash_next_works_like_next_frame(client, stack):
+    a, b = pair(client, stack)
+    a.send_json({"type": "msg", "text": "/next"})
+    assert b.receive_json()["event"] == "partner_left"
+    assert a.receive_json()["event"] == "waiting"
+
+
+def test_exit_closes_socket_and_notifies_partner(client, stack):
+    a, b = pair(client, stack)
+    a.send_json({"type": "exit"})
+    assert b.receive_json()["event"] == "partner_left"
+    with pytest.raises(WebSocketDisconnect):
+        a.receive_json()
+
+
+def test_bad_frame_gets_error_and_connection_survives(client, stack):
+    a = stack.enter_context(client.websocket_connect("/ws"))
+    a.receive_json()
+    a.send_text("not json")
+    assert a.receive_json()["event"] == "error"
+    a.send_json({"type": "msg", "text": "still here"})
+    assert a.receive_json()["event"] == "no_partner"
+
+
+def test_dropped_socket_is_cleaned_up(client):
+    with client.websocket_connect("/ws") as a:
+        a.receive_json()
+    assert not main.matchmaker.sockets
+    assert not main.matchmaker.waiting
+
+
+def test_message_rate_limit_drops_and_reports_with_id(client, stack):
+    a, b = pair(client, stack)
+    for i in range(1, 6):
+        a.send_json({"type": "msg", "text": f"m{i}", "id": i})
+    for i in range(1, 6):
+        assert b.receive_json()["text"] == f"m{i}"
+    a.send_json({"type": "msg", "text": "m6", "id": 6})
+    r = a.receive_json()
+    assert r["event"] == "rate_limited" and r["id"] == 6 and r["retry_after"] > 0
+    # Typing is not limited; if m6 had been delivered it would arrive first.
+    a.send_json({"type": "typing"})
+    assert b.receive_json() == {"type": "typing"}
+    # The limit is per connection: the partner can still talk.
+    b.send_json({"type": "msg", "text": "ok"})
+    assert a.receive_json() == {"type": "msg", "text": "ok"}
+
+
+def test_persistent_spammer_is_disconnected_with_1008(client, stack):
+    a, b = pair(client, stack)
+    for i in range(5):
+        a.send_json({"type": "msg", "text": "x"})
+    for i in range(5):
+        a.send_json({"type": "msg", "text": "x"})
+        assert a.receive_json()["event"] == "rate_limited"
+    a.send_json({"type": "msg", "text": "x"})
+    with pytest.raises(WebSocketDisconnect) as exc:
+        a.receive_json()
+    assert exc.value.code == 1008
+    for _ in range(5):
+        assert b.receive_json()["type"] == "msg"
+    assert b.receive_json()["event"] == "partner_left"
+
+
+def test_typed_commands_are_not_counted_as_messages(client, stack):
+    a, b = pair(client, stack)
+    for i in range(5):
+        a.send_json({"type": "msg", "text": f"m{i}"})
+    a.send_json({"type": "msg", "text": "/next"})   # budget is used up, command still works
+    assert a.receive_json()["event"] == "waiting"
+    for _ in range(5):
+        assert b.receive_json()["type"] == "msg"
+    assert b.receive_json()["event"] == "partner_left"
+
+
+def test_stats_endpoint_reports_live_numbers(client, stack):
+    a, b = pair(client, stack)
+    a.send_json({"type": "msg", "text": "hi"})
+    assert b.receive_json()["text"] == "hi"
+    r = client.get("/api/stats")
+    assert r.status_code == 200
+    assert r.headers["cache-control"] == "no-store"
+    assert r.json() == {
+        "online": 2, "chatting": 2, "waiting": 0,
+        "messages_total": 1, "messages_per_minute": 1,
+    }
+
+
+def test_stats_drop_when_people_leave(client):
+    with client.websocket_connect("/ws") as a:
+        a.receive_json()
+        assert client.get("/api/stats").json()["waiting"] == 1
+    s = client.get("/api/stats").json()
+    assert s["online"] == 0 and s["waiting"] == 0
