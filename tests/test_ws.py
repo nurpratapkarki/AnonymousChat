@@ -4,11 +4,18 @@ from starlette.websockets import WebSocketDisconnect
 
 from app import main
 from app.matchmaker import Matchmaker
+from app.moderation import ModerationStore
 
 
 @pytest.fixture
-def client(monkeypatch):
+def client(monkeypatch, tmp_path):
     monkeypatch.setattr(main, "matchmaker", Matchmaker())
+    monkeypatch.setattr(
+        main,
+        "moderation_store",
+        ModerationStore(tmp_path / "moderation.sqlite3"),
+    )
+    monkeypatch.setattr(main, "connections_by_ip", {})
     # Context manager form keeps every connection on one event loop.
     with TestClient(main.app) as c:
         yield c
@@ -114,9 +121,75 @@ def test_message_rate_limit_drops_and_reports_with_id(client, stack):
     # Typing is not limited; if m6 had been delivered it would arrive first.
     a.send_json({"type": "typing"})
     assert b.receive_json() == {"type": "typing"}
-    # The limit is per connection: the partner can still talk.
-    b.send_json({"type": "msg", "text": "ok"})
-    assert a.receive_json() == {"type": "msg", "text": "ok"}
+
+
+def test_message_rate_limit_is_shared_by_ip(client, stack):
+    a, b = pair(client, stack)
+    c, _ = pair(client, stack)
+
+    for i in range(5):
+        a.send_json({"type": "msg", "text": f"m{i}"})
+    for i in range(5):
+        assert b.receive_json()["text"] == f"m{i}"
+
+    c.send_json({"type": "msg", "text": "over the shared limit"})
+    assert c.receive_json()["event"] == "rate_limited"
+
+
+def test_moderation_warns_then_bans_ip_and_closes_its_sockets(client, stack):
+    a, b = pair(client, stack)
+    a.send_json({"type": "msg", "text": "You are an asshole", "id": 1})
+    warning = a.receive_json()
+    assert warning["event"] == "moderation_warning"
+    assert warning["id"] == 1
+    b.send_json({"type": "msg", "text": "message still gets through"})
+    assert a.receive_json()["text"] == "message still gets through"
+
+    a.send_json({"type": "msg", "text": "another asshole", "id": 2})
+    restricted = a.receive_json()
+    assert restricted["event"] == "restricted"
+    assert restricted["id"] == 2
+    assert restricted["retry_after"] == 600
+    with pytest.raises(WebSocketDisconnect) as exc:
+        a.receive_json()
+    assert exc.value.code == 1008
+
+    # Other sessions from the same IP are also removed from chat.
+    assert b.receive_json()["event"] == "partner_left"
+    assert b.receive_json()["event"] == "restricted"
+    with pytest.raises(WebSocketDisconnect) as exc:
+        b.receive_json()
+    assert exc.value.code == 1008
+
+    banned = stack.enter_context(client.websocket_connect("/ws"))
+    assert banned.receive_json()["event"] == "restricted"
+    with pytest.raises(WebSocketDisconnect) as exc:
+        banned.receive_json()
+    assert exc.value.code == 1008
+
+
+def test_mild_profanity_is_delivered_but_still_escalates(client, stack):
+    a, b = pair(client, stack)
+
+    a.send_json({"type": "msg", "text": "Damn!", "id": 1})
+    assert b.receive_json() == {"type": "msg", "text": "Damn!"}
+    warning = a.receive_json()
+    assert warning["event"] == "moderation_warning"
+    assert warning["id"] == 1
+    assert warning["delivered"] is True
+
+    a.send_json({"type": "msg", "text": "Shit!", "id": 2})
+    assert b.receive_json() == {"type": "msg", "text": "Shit!"}
+    restricted = a.receive_json()
+    assert restricted["event"] == "restricted"
+    assert restricted["id"] == 2
+    assert restricted["delivered"] is True
+
+    with pytest.raises(WebSocketDisconnect) as exc:
+        a.receive_json()
+    assert exc.value.code == 1008
+    assert b.receive_json()["event"] == "partner_left"
+    assert b.receive_json()["event"] == "restricted"
 
 
 def test_persistent_spammer_is_disconnected_with_1008(client, stack):

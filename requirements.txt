@@ -1,7 +1,5 @@
 annotated-doc==0.0.7
 annotated-types==0.8.0
-# Editable install with no version control (anonchat==0.1.0)
--e /home/nurpratapkarki/Projects/AnnoymousChat
 anyio==4.16.0
 certifi==2026.11.20
 click==8.5.1

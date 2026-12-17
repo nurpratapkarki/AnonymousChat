@@ -1,5 +1,7 @@
 import contextlib
 import json
+import math
+import os
 from pathlib import Path
 
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
@@ -7,6 +9,11 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from app.matchmaker import Matchmaker
+from app.moderation import (
+    ModerationStore,
+    contains_blocked_term,
+    contains_warning_term,
+)
 from app.ratelimit import SlidingWindowLimiter
 
 
@@ -19,9 +26,6 @@ STATIC_DIR = BASE_DIR / "static"
 INDEX_FILE = STATIC_DIR / "index.html"
 
 MAX_TEXT = 2000
-
-# A message must fit every (max messages, seconds) rule.
-MESSAGE_RULES = ((5, 5.0), (40, 60.0))
 
 # Rejected messages tolerated per minute before the socket is closed.
 STRIKE_RULES = ((5, 60.0),)
@@ -37,6 +41,10 @@ CLOSE_POLICY = 1008
 app = FastAPI()
 
 matchmaker = Matchmaker()
+moderation_store = ModerationStore(
+    os.environ.get("ANONCHAT_MODERATION_DB", "anonchat.sqlite3")
+)
+connections_by_ip: dict[str, set[WebSocket]] = {}
 
 
 # --------------------------------------------------
@@ -64,8 +72,51 @@ class ConnLimits:
     """Rate-limit state for one connection."""
 
     def __init__(self) -> None:
-        self.messages = SlidingWindowLimiter(MESSAGE_RULES)
         self.strikes = SlidingWindowLimiter(STRIKE_RULES)
+
+
+def _restriction_text(retry_after: int) -> str:
+    if retry_after >= 24 * 60 * 60:
+        duration = f"{math.ceil(retry_after / (24 * 60 * 60))} days"
+    elif retry_after >= 60 * 60:
+        duration = f"{math.ceil(retry_after / (60 * 60))} hours"
+    elif retry_after >= 60:
+        duration = f"{math.ceil(retry_after / 60)} minutes"
+    else:
+        duration = f"{retry_after} seconds"
+    return f"This IP is temporarily restricted from chatting. Try again in about {duration}."
+
+
+async def _send_restriction(
+    ws: WebSocket,
+    retry_after: int,
+    frame: dict | None = None,
+    delivered: bool = False,
+) -> None:
+    msg_id = frame.get("id") if frame else None
+    await ws.send_json({
+        "type": "system",
+        "event": "restricted",
+        "text": _restriction_text(retry_after),
+        "retry_after": retry_after,
+        "id": msg_id if isinstance(msg_id, int) else None,
+        "delivered": delivered,
+    })
+
+
+async def _restrict_other_connections(
+    ip: str,
+    current: WebSocket,
+    retry_after: int,
+) -> None:
+    for ws in tuple(connections_by_ip.get(ip, ())):
+        if ws is current:
+            continue
+        with contextlib.suppress(RuntimeError, WebSocketDisconnect):
+            await _send_restriction(ws, retry_after)
+        await matchmaker.disconnect(ws)
+        with contextlib.suppress(RuntimeError, WebSocketDisconnect):
+            await ws.close(code=CLOSE_POLICY)
 
 
 async def reject_message(
@@ -100,8 +151,15 @@ async def handle_frame(
     ws: WebSocket,
     raw: str,
     limits: ConnLimits,
+    ip: str,
 ) -> int | None:
     """Process one client frame. Returns a close code when needed."""
+
+    banned_until = moderation_store.active_ban_until(ip)
+    if banned_until is not None:
+        retry_after = max(1, math.ceil(banned_until - moderation_store.clock()))
+        await _send_restriction(ws, retry_after)
+        return CLOSE_POLICY
 
     try:
         frame = json.loads(raw)
@@ -126,8 +184,7 @@ async def handle_frame(
             await matchmaker.next_partner(ws)
 
         elif text:
-            wait = limits.messages.check()
-
+            wait = moderation_store.check_message_rate_limit(ip)
             if wait:
                 return await reject_message(
                     ws,
@@ -135,6 +192,48 @@ async def handle_frame(
                     wait,
                     limits,
                 )
+
+            blocked = contains_blocked_term(text)
+            warning_only = contains_warning_term(text)
+            if blocked or warning_only:
+                delivered = warning_only and not blocked
+                violations, banned_until = moderation_store.record_violation(ip)
+                if delivered:
+                    await matchmaker.relay(ws, text)
+
+                if banned_until is not None:
+                    retry_after = max(
+                        1,
+                        math.ceil(banned_until - moderation_store.clock()),
+                    )
+                    await _send_restriction(
+                        ws,
+                        retry_after,
+                        frame,
+                        delivered=delivered,
+                    )
+                    await matchmaker.disconnect(ws)
+                    await _restrict_other_connections(ip, ws, retry_after)
+                    return CLOSE_POLICY
+
+                msg_id = frame.get("id")
+                await ws.send_json({
+                    "type": "system",
+                    "event": "moderation_warning",
+                    "text": (
+                        "Please keep messages respectful. "
+                        + (
+                            "This message was delivered. "
+                            if delivered
+                            else "This message was not delivered. "
+                        )
+                        + "Further violations will temporarily block this IP from chatting."
+                    ),
+                    "id": msg_id if isinstance(msg_id, int) else None,
+                    "violations": violations,
+                    "delivered": delivered,
+                })
+                return None
 
             await matchmaker.relay(ws, text)
 
@@ -158,12 +257,30 @@ async def handle_frame(
 async def ws_endpoint(ws: WebSocket) -> None:
 
     await ws.accept()
-    await matchmaker.connect(ws)
+    client = ws.client
+    if client is None:
+        await ws.send_json({
+            "type": "system",
+            "event": "error",
+            "text": "Could not identify your connection address.",
+        })
+        await ws.close(code=1011)
+        return
+
+    ip = client.host
+    banned_until = moderation_store.active_ban_until(ip)
+    if banned_until is not None:
+        retry_after = max(1, math.ceil(banned_until - moderation_store.clock()))
+        await _send_restriction(ws, retry_after)
+        await ws.close(code=CLOSE_POLICY)
+        return
 
     limits = ConnLimits()
     close_code = CLOSE_NORMAL
+    connections_by_ip.setdefault(ip, set()).add(ws)
 
     try:
+        await matchmaker.connect(ws)
         while True:
 
             raw = await ws.receive_text()
@@ -172,6 +289,7 @@ async def ws_endpoint(ws: WebSocket) -> None:
                 ws,
                 raw,
                 limits,
+                ip,
             )
 
             if code is not None:
@@ -183,8 +301,13 @@ async def ws_endpoint(ws: WebSocket) -> None:
 
     finally:
         await matchmaker.disconnect(ws)
+        ip_connections = connections_by_ip.get(ip)
+        if ip_connections is not None:
+            ip_connections.discard(ws)
+            if not ip_connections:
+                connections_by_ip.pop(ip, None)
 
-    with contextlib.suppress(Exception):
+    with contextlib.suppress(RuntimeError, WebSocketDisconnect):
         await ws.close(code=close_code)
 
 

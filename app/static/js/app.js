@@ -32,6 +32,7 @@
   let ws = null;
   let paired = false;
   let leaving = false;
+  let restrictionMessage = '';
 
   let lastTypingSent = 0;
   let typingEl = null;
@@ -338,6 +339,16 @@
         addNotice(f.text || 'You are sending messages too quickly.');
         break;
 
+      case 'moderation_warning':
+        if (!f.delivered) markFailed(f.id);
+        addNotice(f.text || 'Please keep the chat respectful.');
+        break;
+
+      case 'restricted':
+        if (!f.delivered) markFailed(f.id);
+        restrictionMessage = f.text || 'This IP is temporarily restricted from chatting.';
+        break;
+
       default:
         addNotice(f.text || 'Something went wrong.');
     }
@@ -367,6 +378,7 @@
 
   function onClosed(code) {
     const kicked = code === 1008;
+    const restricted = Boolean(restrictionMessage);
 
     hideTyping();
     setPaired(false);
@@ -374,7 +386,9 @@
     setStatus(
       leaving
         ? 'You left the chat'
-        : kicked
+        : restricted
+          ? 'Chat restricted'
+          : kicked
           ? 'Disconnected: too many messages'
           : 'Disconnected',
       leaving ? 'left' : 'off'
@@ -382,12 +396,15 @@
 
     if (!leaving) {
       addNotice(
-        kicked
+        restricted
+          ? restrictionMessage
+          : kicked
           ? 'You were disconnected for sending messages too fast.'
           : 'Connection lost.'
       );
     }
 
+    restrictionMessage = '';
     nextBtn.textContent = 'New chat';
     nextBtn.disabled = false;
     exitBtn.disabled = true;
@@ -398,6 +415,7 @@
 
   function connect() {
     leaving = false;
+    restrictionMessage = '';
 
     clearLog();
     setPaired(false);

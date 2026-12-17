@@ -2,7 +2,7 @@
 
 AnonChat is a lightweight, browser-based chat that pairs people with an available stranger. It uses FastAPI and WebSockets to match visitors, relay messages in real time, and report live service statistics. The frontend is plain HTML, CSS, and JavaScript; no frontend build step is required.
 
-Chats and connection state are held in server memory. There are no accounts, database, or message history: messages are relayed to the current partner and are not saved by the application. This is not a guarantee of anonymity or confidentiality at the network, browser, hosting, or server-operator level. Avoid sharing personal or sensitive information.
+Chats and connection state are held in server memory. Message content is relayed to the current partner and is not saved by the application. Abuse enforcement stores client IP addresses, violation counts, temporary ban expiries, and recent message timestamps in a local SQLite database; IP addresses can identify or be shared by multiple people. There are no accounts or message history. This is not a guarantee of anonymity or confidentiality at the network, browser, hosting, or server-operator level. Avoid sharing personal or sensitive information.
 
 ## Features
 
@@ -10,7 +10,8 @@ Chats and connection state are held in server memory. There are no accounts, dat
 - Relays text messages and typing indicators between chat partners.
 - Lets either person leave a conversation and find another partner.
 - Shows live online, chatting, waiting, and message counts.
-- Applies per-connection message rate limits.
+- Applies shared per-IP message rate limits.
+- Warns on the first blocked-term message and escalates repeat violations to IP bans.
 - Provides a responsive interface with light and dark color schemes.
 
 ## Requirements
@@ -76,7 +77,11 @@ The test suite covers WebSocket pairing and message handling, rate limiting, and
 - **Typing:** Typing indicators are sent while composing a message and disappear after a short pause.
 - **Live statistics:** The ticker refreshes periodically. `online` counts connected sockets, `chatting` counts sockets currently paired, `waiting` counts people waiting for a partner, `msgs/min` counts messages successfully delivered in the last 60 seconds, and `sent so far` counts successfully delivered messages since the server started.
 
-Messages are limited to 2,000 characters. Per connection, the server allows at most 5 messages in 5 seconds and 40 messages in 60 seconds. A message over either limit is dropped and the sender is notified; repeated rate-limit violations can close the connection.
+Messages are limited to 2,000 characters. Per IP address, the server allows at most 5 messages in 5 seconds and 40 messages in 60 seconds, shared across that IP's connections. A message over either limit is dropped and the sender is notified; repeated rate-limit violations can close the connection. People sharing an IP address also share these limits and any moderation ban.
+
+The local word filter is configured in `app/moderation.py`. Mild English profanity in `ENGLISH_WARNING_TERMS` is delivered with a warning; repeat violations still count toward the same ban escalation. Terms in `ENGLISH_BLOCKED_TERMS` are not delivered. Add Nepali words or phrases to `NEPALI_BLOCKED_TERMS` to keep them blocked, or to `NEPALI_WARNING_TERMS` for warning-only delivery. Matching is case-insensitive and checks whole words or phrases. This is a basic configurable term filter, not comprehensive hate-speech or harmful-content detection. For blocked terms, the first message is dropped with a warning. A second violation bans the IP for 10 minutes, the third for 10 hours, and the fourth and later violations for 14 days. The violation count persists and escalates across ban expiries.
+
+Moderation records are stored in `anonchat.sqlite3` in the server's working directory by default. Set `ANONCHAT_MODERATION_DB` to use another SQLite file. Keep this database on persistent storage if bans must survive deployments or restarts.
 
 ## HTTP and WebSocket endpoints
 
