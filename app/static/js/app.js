@@ -6,6 +6,10 @@
   const log = $('log');
   const form = $('form');
   const input = $('input');
+  const replyingEl = $('replying');
+  const replyAuthorEl = $('reply-author');
+  const replyTextEl = $('reply-text');
+  const replyCancel = $('reply-cancel');
 
   const sendBtn = $('send');
   const nextBtn = $('next');
@@ -43,6 +47,11 @@
 
   let msgId = 0;
   let unread = 0;
+  const messageNodes = new Map();
+  const messageTexts = new Map();
+  const messageReactions = new Map();
+  let replyTarget = null;
+  let messageKey = Date.now().toString(36) + '-' + Math.random().toString(36).slice(2);
 
   const wsUrl = () =>
     (location.protocol === 'https:' ? 'wss://' : 'ws://') +
@@ -170,6 +179,7 @@
     }
 
     scrollDown();
+    return el;
   }
 
   function addNotice(text) {
@@ -200,23 +210,251 @@
     append(el);
   }
 
-  function addMessage(text, mine, id) {
-    const el = document.createElement('div');
+  const REACTION_EMOJI = ['❤️', '😂', '👍', '😮', '😢'];
 
-    el.className = 'bubble ' + (mine ? 'mine' : 'theirs');
-    el.dataset.time = clock();
+  function setReply(id) {
+    if (!paired || !messageTexts.has(id)) return;
+    replyTarget = id;
+    const bubble = messageNodes.get(id);
+    replyAuthorEl.textContent = bubble.classList.contains('mine') ? 'you' : 'stranger';
+    replyTextEl.textContent = messageTexts.get(id);
+    replyingEl.hidden = false;
+    input.focus({ preventScroll: true });
+  }
 
-    if (id !== undefined) {
-      el.dataset.id = String(id);
+  function clearReply() {
+    replyTarget = null;
+    replyingEl.hidden = true;
+    replyAuthorEl.textContent = '';
+    replyTextEl.textContent = '';
+  }
+
+  function getReactions(id) {
+    if (!messageReactions.has(id)) messageReactions.set(id, { mine: null, theirs: null });
+    return messageReactions.get(id);
+  }
+
+  function renderReactions(id) {
+    const bubble = messageNodes.get(id);
+    if (!bubble) return;
+
+    const row = bubble.closest('.message-row');
+    const list = row.querySelector('.reaction-list');
+    const state = getReactions(id);
+    const stick = isNearBottom();
+    list.textContent = '';
+
+    for (const emoji of REACTION_EMOJI) {
+      const count = Number(state.mine === emoji) + Number(state.theirs === emoji);
+      if (!count) continue;
+
+      const chip = document.createElement('button');
+      chip.type = 'button';
+      chip.className = 'reaction-chip' + (state.mine === emoji ? ' selected' : '');
+      chip.textContent = count > 1 ? emoji + ' ' + count : emoji;
+      chip.setAttribute('aria-label', emoji + ', ' + count + ' reactions');
+      chip.addEventListener('click', () => toggleReaction(id, emoji));
+      list.appendChild(chip);
     }
 
-    el.textContent = text;
-    append(el);
+    list.hidden = !list.childElementCount;
+
+    row.querySelectorAll('.msg-picker [data-emoji]').forEach((button) => {
+      button.setAttribute('aria-pressed', String(button.dataset.emoji === state.mine));
+    });
+
+    if (stick) scrollDown(false);
   }
+
+  // One reaction per person: a new emoji replaces the old, the same one removes it.
+  function toggleReaction(id, emoji) {
+    if (!paired || !messageNodes.has(id)) return;
+
+    const state = getReactions(id);
+    const active = state.mine !== emoji;
+    if (!send({ type: 'reaction', message_id: id, emoji, active })) return;
+
+    state.mine = active ? emoji : null;
+    renderReactions(id);
+  }
+
+  function closePickers(except) {
+    log.querySelectorAll('.message-row.picker-open').forEach((row) => {
+      if (row !== except) row.classList.remove('picker-open', 'below');
+    });
+  }
+
+  function openPicker(row) {
+    if (!paired) return;
+    closePickers(row);
+    const space = row.getBoundingClientRect().top - log.getBoundingClientRect().top;
+    row.classList.toggle('below', space < 52);
+    row.classList.add('picker-open');
+  }
+
+  function toolButton(label, text, onClick) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.textContent = text;
+    button.title = label;
+    button.setAttribute('aria-label', label);
+    button.addEventListener('click', onClick);
+    return button;
+  }
+
+  function addMessage(text, mine, messageId, replyTo, clientId) {
+    const side = mine ? 'mine' : 'theirs';
+    const row = document.createElement('div');
+    row.className = 'message-row ' + side;
+    row.dataset.time = clock();
+
+    const wrap = document.createElement('div');
+    wrap.className = 'bubble-wrap';
+
+    const bubble = document.createElement('div');
+    bubble.className = 'bubble ' + side;
+    if (Number.isInteger(clientId)) bubble.dataset.id = String(clientId);
+
+    if (replyTo && messageTexts.has(replyTo)) {
+      const quote = document.createElement('div');
+      quote.className = 'reply-quote';
+      const author = document.createElement('strong');
+      author.textContent = messageNodes.get(replyTo).classList.contains('mine') ? 'You' : 'Stranger';
+      const quoted = document.createElement('span');
+      quoted.textContent = messageTexts.get(replyTo);
+      quote.append(author, quoted);
+      bubble.appendChild(quote);
+    }
+
+    const body = document.createElement('div');
+    body.className = 'message-text';
+    body.textContent = text;
+    bubble.appendChild(body);
+    wrap.appendChild(bubble);
+
+    const reactions = document.createElement('div');
+    reactions.className = 'reaction-list';
+    reactions.hidden = true;
+    row.append(wrap, reactions);
+
+    if (messageId) {
+      const tools = document.createElement('div');
+      tools.className = 'msg-tools';
+      tools.append(
+        toolButton('React', '☺', () => {
+          if (row.classList.contains('picker-open')) closePickers();
+          else openPicker(row);
+        }),
+        toolButton('Reply', '↩', () => setReply(messageId))
+      );
+
+      const picker = document.createElement('div');
+      picker.className = 'msg-picker';
+      picker.setAttribute('role', 'group');
+      picker.setAttribute('aria-label', 'Message actions');
+
+      for (const emoji of REACTION_EMOJI) {
+        const button = toolButton('React with ' + emoji, emoji, () => {
+          toggleReaction(messageId, emoji);
+          closePickers();
+        });
+        button.dataset.emoji = emoji;
+        button.setAttribute('aria-pressed', 'false');
+        picker.appendChild(button);
+      }
+
+      picker.appendChild(toolButton('Reply', '↩', () => {
+        closePickers();
+        setReply(messageId);
+      }));
+      picker.appendChild(toolButton('Copy', '⧉', () => {
+        navigator.clipboard?.writeText(text).catch(() => {});
+        closePickers();
+      }));
+
+      wrap.append(tools, picker);
+      addGestures(row, bubble, messageId);
+    }
+
+    const stacked = append(row);
+    const previous = stacked.previousElementSibling;
+
+    if (previous && previous.classList.contains('message-row') &&
+        previous.classList.contains(side) && previous.dataset.time === row.dataset.time) {
+      previous.classList.add('has-next');
+      row.classList.add('has-prev');
+      scrollDown();
+    }
+
+    if (messageId) {
+      messageNodes.set(messageId, bubble);
+      messageTexts.set(messageId, text);
+    }
+  }
+
+  // Touch: long-press opens the picker, swipe right replies.
+  function addGestures(row, bubble, messageId) {
+    let timer = null;
+    let start = null;
+    let touch = false;
+
+    const reset = () => {
+      clearTimeout(timer);
+      start = null;
+      bubble.style.transform = '';
+    };
+
+    bubble.addEventListener('pointerdown', (event) => {
+      touch = event.pointerType !== 'mouse';
+      if (!touch) return;
+      reset();
+      start = { x: event.clientX, y: event.clientY };
+      timer = setTimeout(() => {
+        start = null;
+        openPicker(row);
+        if (navigator.vibrate) navigator.vibrate(12);
+      }, 430);
+    });
+
+    bubble.addEventListener('pointermove', (event) => {
+      if (!start) return;
+      const dx = event.clientX - start.x;
+      const dy = event.clientY - start.y;
+      if (Math.abs(dx) > 10 || Math.abs(dy) > 10) clearTimeout(timer);
+      bubble.style.transform = dx > 10 && Math.abs(dy) < 42
+        ? 'translateX(' + Math.min(dx, 64) + 'px)'
+        : '';
+    }, { passive: true });
+
+    bubble.addEventListener('pointerup', (event) => {
+      const swiped = start &&
+        event.clientX - start.x > 58 &&
+        Math.abs(event.clientY - start.y) < 42;
+      reset();
+      if (swiped) setReply(messageId);
+    });
+
+    bubble.addEventListener('pointercancel', reset);
+    bubble.addEventListener('contextmenu', (event) => {
+      if (touch) event.preventDefault();
+    });
+  }
+
+  document.addEventListener('pointerdown', (event) => {
+    closePickers(event.target.closest('.message-row'));
+  });
+
+  document.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape') closePickers();
+  });
 
   function clearLog() {
     log.textContent = '';
     typingEl = null;
+    messageNodes.clear();
+    messageTexts.clear();
+    messageReactions.clear();
+    clearReply();
     clearTimeout(hideTimer);
   }
 
@@ -254,7 +492,10 @@
       '.bubble.mine[data-id="' + id + '"]'
     );
 
-    if (el) el.classList.add('failed');
+    if (el) {
+      el.classList.add('failed');
+      el.closest('.message-row').classList.add('failed');
+    }
   }
 
   /* ---------- NEXT BUTTON ---------- */
@@ -275,6 +516,7 @@
     resetNext();
 
     paired = value;
+    if (!value) clearReply();
     input.disabled = !value;
     sendBtn.disabled = !value;
 
@@ -357,8 +599,24 @@
   function handleFrame(f) {
     if (f.type === 'msg') {
       hideTyping();
-      addMessage(String(f.text ?? ''), false);
+      addMessage(
+        String(f.text ?? ''),
+        false,
+        typeof f.message_id === 'string' ? f.message_id : undefined,
+        typeof f.reply_to === 'string' ? f.reply_to : undefined
+      );
       bumpUnread();
+    } else if (f.type === 'reaction') {
+      if (!messageNodes.has(f.message_id) || !REACTION_EMOJI.includes(f.emoji) ||
+          typeof f.active !== 'boolean') return;
+
+      const state = getReactions(f.message_id);
+      const actor = f.actor === 'mine' ? 'mine' : 'theirs';
+
+      if (f.active) state[actor] = f.emoji;
+      else if (state[actor] === f.emoji) state[actor] = null;
+
+      renderReactions(f.message_id);
     } else if (f.type === 'typing') {
       if (paired) showTyping();
     } else if (f.type === 'system') {
@@ -515,16 +773,27 @@
     if (!paired) return;
 
     const id = ++msgId;
+    const messageKeyId = messageKey + '-' + id;
+    const replyTo = replyTarget;
 
-    if (send({ type: 'msg', text, id })) {
-      addMessage(text, true, id);
+    if (send({
+      type: 'msg',
+      text,
+      id,
+      message_id: messageKeyId,
+      ...(replyTo ? { reply_to: replyTo } : {})
+    })) {
+      addMessage(text, true, messageKeyId, replyTo, id);
     } else {
-      addMessage(text, true, id);
+      addMessage(text, true, messageKeyId, replyTo, id);
       markFailed(id);
     }
 
+    clearReply();
     input.focus({ preventScroll: true });
   });
+
+  replyCancel.addEventListener('click', clearReply);
 
   input.addEventListener('input', () => {
     if (!paired || !input.value.trim()) return;

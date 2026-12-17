@@ -22,10 +22,13 @@ NO_PARTNER = _system("no_partner", "Nobody is here yet. Hang tight.")
 
 
 class Matchmaker:
+    REACTIONS = {"❤️", "😂", "👍", "😮", "😢", "😡", "👎", "🎉", "💯", "🔥"}
+
     def __init__(self, clock: Callable[[], float] = time.monotonic) -> None:
         self.waiting: deque[Any] = deque()
         self.sockets: set[Any] = set()
         self.partners: dict[Any, Any] = {}
+        self._message_ids: dict[Any, set[str]] = {}
         self._clock = clock
         self.messages_total = 0
         self._recent: deque[float] = deque()   # delivery times, last 60s only
@@ -52,6 +55,8 @@ class Matchmaker:
         partner = self.partners.pop(ws, None)
         if partner is not None:
             self.partners.pop(partner, None)
+            self._message_ids.pop(ws, None)
+            self._message_ids.pop(partner, None)
         return partner
 
     def _drop_from_queue(self, ws: Any) -> None:
@@ -77,6 +82,8 @@ class Matchmaker:
             return
         self.partners[ws] = partner
         self.partners[partner] = ws
+        self._message_ids[ws] = set()
+        self._message_ids[partner] = set()
         await self._send(ws, CONNECTED)
         await self._send(partner, CONNECTED)
 
@@ -105,15 +112,63 @@ class Matchmaker:
         if partner is not None:
             await self._send(partner, PARTNER_LEFT)
 
-    async def relay(self, ws: Any, text: str) -> bool:
+    def has_message(self, ws: Any, message_id: str) -> bool:
+        return message_id in self._message_ids.get(ws, set())
+
+    async def relay(
+        self,
+        ws: Any,
+        text: str,
+        message_id: str | None = None,
+        reply_to: str | None = None,
+    ) -> bool:
         partner = self.partners.get(ws)
         if partner is None:
             await self._send(ws, NO_PARTNER)
             return False
-        if not await self._send(partner, {"type": "msg", "text": text}):
+
+        frame = {"type": "msg", "text": text}
+        if message_id is not None:
+            frame["message_id"] = message_id
+        if reply_to is not None:
+            frame["reply_to"] = reply_to
+
+        if not await self._send(partner, frame):
             await self.disconnect(partner)  # also tells ws the partner left
             return False
+        if message_id is not None:
+            self._message_ids.setdefault(ws, set()).add(message_id)
+            self._message_ids.setdefault(partner, set()).add(message_id)
         self._count_message()
+        return True
+
+    async def react(
+        self,
+        ws: Any,
+        message_id: str,
+        emoji: str,
+        active: bool,
+    ) -> bool:
+        partner = self.partners.get(ws)
+        if (
+            partner is None
+            or emoji not in self.REACTIONS
+            or message_id not in self._message_ids.get(ws, set())
+        ):
+            return False
+
+        frame = {
+            "type": "reaction",
+            "message_id": message_id,
+            "emoji": emoji,
+            "active": active,
+        }
+        if not await self._send(ws, {**frame, "actor": "mine"}):
+            await self.disconnect(ws)
+            return False
+        if not await self._send(partner, {**frame, "actor": "theirs"}):
+            await self.disconnect(partner)
+            return False
         return True
 
     async def typing(self, ws: Any) -> None:

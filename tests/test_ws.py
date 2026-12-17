@@ -57,6 +57,67 @@ def test_pair_and_relay(client, stack):
     assert a.receive_json() == {"type": "msg", "text": "hello"}
 
 
+def test_replies_and_reactions_relay_within_the_chat(client, stack):
+    a, b = pair(client, stack)
+    a.send_json({"type": "msg", "text": "original", "message_id": "a-1"})
+    assert b.receive_json() == {
+        "type": "msg", "text": "original", "message_id": "a-1",
+    }
+
+    b.send_json({
+        "type": "msg",
+        "text": "a reply",
+        "message_id": "b-1",
+        "reply_to": "a-1",
+    })
+    assert a.receive_json() == {
+        "type": "msg",
+        "text": "a reply",
+        "message_id": "b-1",
+        "reply_to": "a-1",
+    }
+
+    b.send_json({
+        "type": "reaction",
+        "message_id": "a-1",
+        "emoji": "❤️",
+        "active": True,
+    })
+    assert b.receive_json() == {
+        "type": "reaction",
+        "message_id": "a-1",
+        "emoji": "❤️",
+        "active": True,
+        "actor": "mine",
+    }
+    assert a.receive_json() == {
+        "type": "reaction",
+        "message_id": "a-1",
+        "emoji": "❤️",
+        "active": True,
+        "actor": "theirs",
+    }
+
+
+def test_replies_cannot_target_another_chat_message_id(client, stack):
+    a, b = pair(client, stack)
+    a.send_json({"type": "msg", "text": "hello", "message_id": "a-1"})
+    b.receive_json()
+
+    b.send_json({
+        "type": "msg",
+        "text": "invalid reply",
+        "message_id": "b-1",
+        "reply_to": "not-in-this-chat",
+        "id": 8,
+    })
+    response = b.receive_json()
+    assert response["event"] == "error"
+    assert response["id"] == 8
+    a.send_json({"type": "msg", "text": "still connected"})
+    assert b.receive_json()["text"] == "still connected"
+
+
 def test_message_without_partner(client, stack):
     a = stack.enter_context(client.websocket_connect("/ws"))
     assert a.receive_json()["event"] == "waiting"

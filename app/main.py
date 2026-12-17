@@ -224,6 +224,25 @@ async def handle_frame(
                 "id": frame.get("id") if isinstance(frame.get("id"), int) else None,
             })
             return None
+        message_id = frame.get("message_id")
+        reply_to = frame.get("reply_to")
+        if (
+            message_id is not None
+            and (not isinstance(message_id, str) or not 1 <= len(message_id) <= 100)
+        ) or (
+            reply_to is not None
+            and (
+                not isinstance(reply_to, str)
+                or not matchmaker.has_message(ws, reply_to)
+            )
+        ):
+            await ws.send_json({
+                "type": "system",
+                "event": "error",
+                "text": "That message could not be sent.",
+                "id": frame.get("id") if isinstance(frame.get("id"), int) else None,
+            })
+            return None
         command = text.strip()
 
         if command == "/exit":
@@ -250,7 +269,12 @@ async def handle_frame(
             delivered = False
             if decision.allowed:
                 # The original, unnormalized message is the only text relayed.
-                delivered = await matchmaker.relay(ws, text)
+                delivered = await matchmaker.relay(
+                    ws,
+                    text,
+                    message_id=message_id,
+                    reply_to=reply_to,
+                )
 
             if decision.banned:
                 retry_after = math.ceil(decision.retry_after)
@@ -274,6 +298,22 @@ async def handle_frame(
 
     elif kind == "typing":
         await matchmaker.typing(ws)
+
+    elif kind == "reaction":
+        message_id = frame.get("message_id")
+        emoji = frame.get("emoji")
+        active = frame.get("active")
+        if (
+            not isinstance(message_id, str)
+            or not isinstance(emoji, str)
+            or not isinstance(active, bool)
+            or not await matchmaker.react(ws, message_id, emoji, active)
+        ):
+            await ws.send_json({
+                "type": "system",
+                "event": "error",
+                "text": "That reaction could not be sent.",
+            })
 
     elif kind == "next":
         await matchmaker.next_partner(ws)
