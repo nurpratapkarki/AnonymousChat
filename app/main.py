@@ -23,7 +23,8 @@ from app.ratelimit import SlidingWindowLimiter
 
 BASE_DIR = Path(__file__).resolve().parent
 STATIC_DIR = BASE_DIR / "static"
-INDEX_FILE = STATIC_DIR / "index.html"
+INDEX_FILE = STATIC_DIR / "landing.html"
+CHAT_FILE = STATIC_DIR / "index.html"
 
 MAX_TEXT = 2000
 
@@ -54,6 +55,11 @@ connections_by_ip: dict[str, set[WebSocket]] = {}
 @app.get("/", include_in_schema=False)
 async def index() -> FileResponse:
     return FileResponse(INDEX_FILE)
+
+
+@app.get("/chat", include_in_schema=False)
+async def chat() -> FileResponse:
+    return FileResponse(CHAT_FILE)
 
 
 @app.get("/api/stats")
