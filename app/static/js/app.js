@@ -24,13 +24,17 @@
   const CONFIRM_MS = 3000;
   const STATS_MS = 4000;
 
-  const BASE_TITLE = 'AnonChat';
+  const BASE_TITLE = 'OnlineWStrangers';
 
   const TIPS = [
     'Say hi. There is a real person on the other side.',
     'You can hit Next any time, no hard feelings.',
     'Keep it kind. Strangers remember tone, not names.',
     'Do not share anything you would not shout in a cafe.',
+    'You can reply to a specific message by swiping right on it.',
+    'You can react to a message by tapping the ☺ button.',
+    'You can copy a message by tapping the ⧉ button.',
+    'Be respectful. Harassment will get you blocked.',
   ];
 
   let ws = null;
@@ -313,6 +317,7 @@
 
     const bubble = document.createElement('div');
     bubble.className = 'bubble ' + side;
+    bubble.dataset.time = clock();
     if (Number.isInteger(clientId)) bubble.dataset.id = String(clientId);
 
     if (replyTo && messageTexts.has(replyTo)) {

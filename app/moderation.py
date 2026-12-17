@@ -1,4 +1,4 @@
-"""Persistent, privacy-conscious moderation for AnonChat.
+"""Persistent, privacy-conscious moderation for OnlineWStrangers.
 
 The module deliberately keeps SQLite access synchronous and short-lived. FastAPI
 handlers call it for small indexed transactions only; operational database
@@ -94,18 +94,18 @@ class ModerationConfig:
 
         default = cls()
         proxies = tuple(
-            value.strip() for value in environ.get("ANONCHAT_TRUSTED_PROXIES", "").split(",")
+            value.strip() for value in environ.get("ONLINEWSTRANGERS_TRUSTED_PROXIES", "").split(",")
             if value.strip()
         )
         return cls(
-            warning_terms=terms("ANONCHAT_WARNING_TERMS", default.warning_terms),
-            blocked_terms=terms("ANONCHAT_BLOCKED_TERMS", default.blocked_terms),
-            max_message_length=number("ANONCHAT_MAX_MESSAGE_LENGTH", default.max_message_length),
-            max_filter_input=number("ANONCHAT_MAX_FILTER_INPUT", default.max_filter_input),
-            message_burst_limit=number("ANONCHAT_BURST_LIMIT", default.message_burst_limit),
-            messages_per_minute=number("ANONCHAT_MESSAGES_PER_MINUTE", default.messages_per_minute),
-            duplicate_limit=number("ANONCHAT_DUPLICATE_LIMIT", default.duplicate_limit),
-            connection_limit=number("ANONCHAT_CONNECTION_LIMIT", default.connection_limit),
+            warning_terms=terms("ONLINEWSTRANGERS_WARNING_TERMS", default.warning_terms),
+            blocked_terms=terms("ONLINEWSTRANGERS_BLOCKED_TERMS", default.blocked_terms),
+            max_message_length=number("ONLINEWSTRANGERS_MAX_MESSAGE_LENGTH", default.max_message_length),
+            max_filter_input=number("ONLINEWSTRANGERS_MAX_FILTER_INPUT", default.max_filter_input),
+            message_burst_limit=number("ONLINEWSTRANGERS_BURST_LIMIT", default.message_burst_limit),
+            messages_per_minute=number("ONLINEWSTRANGERS_MESSAGES_PER_MINUTE", default.messages_per_minute),
+            duplicate_limit=number("ONLINEWSTRANGERS_DUPLICATE_LIMIT", default.duplicate_limit),
+            connection_limit=number("ONLINEWSTRANGERS_CONNECTION_LIMIT", default.connection_limit),
             trusted_proxy_networks=proxies,
         )
 

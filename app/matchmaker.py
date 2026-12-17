@@ -1,4 +1,4 @@
-"""Pairing logic for AnonChat.
+"""Pairing logic for OnlineWStrangers.
 
 No web framework imports. A socket is anything with an async
 `send_json(frame)` method, which Starlette's WebSocket already has.

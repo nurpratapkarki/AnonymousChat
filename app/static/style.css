@@ -1364,3 +1364,8 @@ form {
   font: 500 11px/1 var(--sans);
   opacity: 0.5;
 }
+/* Time inside each bubble */
+.message-row .bubble::after { display: block; }
+.message-row .message-text { display: inline; }
+.message-row.failed::after,
+.time-separator { display: none; }

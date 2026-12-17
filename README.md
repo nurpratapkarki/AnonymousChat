@@ -1,6 +1,6 @@
-# AnonChat
+# OnlineWStrangers
 
-AnonChat is a lightweight, browser-based chat that pairs people with an available stranger. It uses FastAPI and WebSockets to match visitors, relay messages in real time, and report live service statistics. The frontend is plain HTML, CSS, and JavaScript; no frontend build step is required.
+OnlineWStrangers is a lightweight, browser-based chat that pairs people with an available stranger. It uses FastAPI and WebSockets to match visitors, relay messages in real time, and report live service statistics. The frontend is plain HTML, CSS, and JavaScript; no frontend build step is required.
 
 Chats and connection state are held in server memory. Message content is relayed to the current partner and is not saved by the application. Abuse enforcement stores canonicalized client IP addresses, event timestamps, hashed duplicate-message fingerprints, bans, and audit records in a local SQLite database; IP addresses can identify or be shared by multiple people. There are no accounts or message history. This is not a guarantee of anonymity or confidentiality at the network, browser, hosting, or server-operator level. Avoid sharing personal or sensitive information.
 
@@ -110,12 +110,12 @@ variables provide common deployment overrides:
 
 | Variable | Purpose |
 | --- | --- |
-| `ANONCHAT_MODERATION_DB` | SQLite database path (default `anonchat.sqlite3`). |
-| `ANONCHAT_WARNING_TERMS` / `ANONCHAT_BLOCKED_TERMS` | Comma-separated term lists that replace the defaults. |
-| `ANONCHAT_MAX_MESSAGE_LENGTH` / `ANONCHAT_MAX_FILTER_INPUT` | Transport and filter input caps. |
-| `ANONCHAT_BURST_LIMIT` / `ANONCHAT_MESSAGES_PER_MINUTE` | Persistent message-rate thresholds. |
-| `ANONCHAT_DUPLICATE_LIMIT` / `ANONCHAT_CONNECTION_LIMIT` | Duplicate-message and session-creation thresholds. |
-| `ANONCHAT_TRUSTED_PROXIES` | Comma-separated trusted proxy IPs or CIDRs. |
+| `ONLINEWSTRANGERS_MODERATION_DB` | SQLite database path (default `onlinewstrangers.sqlite3`). |
+| `ONLINEWSTRANGERS_WARNING_TERMS` / `ONLINEWSTRANGERS_BLOCKED_TERMS` | Comma-separated term lists that replace the defaults. |
+| `ONLINEWSTRANGERS_MAX_MESSAGE_LENGTH` / `ONLINEWSTRANGERS_MAX_FILTER_INPUT` | Transport and filter input caps. |
+| `ONLINEWSTRANGERS_BURST_LIMIT` / `ONLINEWSTRANGERS_MESSAGES_PER_MINUTE` | Persistent message-rate thresholds. |
+| `ONLINEWSTRANGERS_DUPLICATE_LIMIT` / `ONLINEWSTRANGERS_CONNECTION_LIMIT` | Duplicate-message and session-creation thresholds. |
+| `ONLINEWSTRANGERS_TRUSTED_PROXIES` | Comma-separated trusted proxy IPs or CIDRs. |
 
 For a tailored escalation schedule, cooldown duration, retention period, or scoring
 weights, construct `ModerationConfig` with the desired values when the application
@@ -126,7 +126,7 @@ pairs. Permanent bans require an explicit `manual_ban(..., duration=None)` actio
 
 The direct socket peer is validated with Python's `ipaddress` module; IPv4-mapped
 IPv6 addresses share their IPv4 bucket. `X-Forwarded-For` is ignored unless the
-direct peer belongs to `ANONCHAT_TRUSTED_PROXIES`. When a proxy is trusted, the
+direct peer belongs to `ONLINEWSTRANGERS_TRUSTED_PROXIES`. When a proxy is trusted, the
 right-most untrusted forwarded address is used. Do not set that variable merely
 because a client can send forwarded headers: doing so would allow identity spoofing.
 
@@ -147,7 +147,7 @@ authorization (the anonymous public WebSocket has no moderation commands):
 ```python
 from app.moderation import ModerationStore
 
-store = ModerationStore("anonchat.sqlite3")
+store = ModerationStore("onlinewstrangers.sqlite3")
 store.manual_ban("203.0.113.8", "operator review", duration=3600)
 store.manual_ban("203.0.113.8", "severe abuse")  # explicit permanent ban
 store.manual_unban("203.0.113.8", "appeal accepted")

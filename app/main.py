@@ -49,7 +49,7 @@ app = FastAPI()
 matchmaker = Matchmaker()
 moderation_config = ModerationConfig.from_environment(os.environ)
 moderation_store = ModerationStore(
-    os.environ.get("ANONCHAT_MODERATION_DB", "anonchat.sqlite3"),
+    os.environ.get("ONLINEWSTRANGERS_MODERATION_DB", "onlinewstrangers.sqlite3"),
     config=moderation_config,
 )
 connections_by_ip: dict[str, set[WebSocket]] = {}
