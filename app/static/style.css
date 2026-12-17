@@ -1062,40 +1062,65 @@ form {
   .waiting-card h2 { font-size: 19px; }
   .exit-card { padding: 24px 18px; }
 
+ 
+  /* Compact mobile composer */
   form {
-    gap: 7px;
-    padding: 8px 10px;
-    padding-bottom: max(8px, env(safe-area-inset-bottom));
+    gap: 5px;
+    padding: 5px 8px 3px;
+    padding-bottom: max(3px, env(safe-area-inset-bottom));
   }
+
   #input {
     width: 0;
     min-width: 0;
     flex: 1;
-    height: 44px;
-    padding: 10px 12px;
+    height: 38px;
+    min-height: 38px;
+    padding: 7px 10px;
     font-size: 16px;
-    border-radius: 9px;
+    border-radius: 8px;
   }
-  form .btn { flex: none; min-height: 44px; padding: 9px 12px; font-size: 14px; }
-  #next { min-width: 55px; }
-  #send { min-width: 58px; }
+
+  form .btn {
+    flex: none;
+    height: 38px;
+    min-height: 38px;
+    padding: 6px 10px;
+    font-size: 13px;
+    border-radius: 8px;
+  }
+
+  #next { min-width: 48px; }
+  #send { min-width: 50px; }
 
   .fine {
-    padding: 3px 10px max(8px, env(safe-area-inset-bottom));
-    font-size: 10.5px;
+    padding: 2px 8px max(4px, env(safe-area-inset-bottom));
+    font-size: 10px;
   }
+
 }
 
 /* Extra small phones */
+
 @media (max-width: 375px) {
   .chat-header { padding: 10px 12px; }
   #log { padding: 12px 10px; }
   .bubble { max-width: 90%; font-size: 14px; padding: 8px 10px; }
-  form { gap: 5px; padding-left: 7px; padding-right: 7px; }
-  form .btn { padding: 8px 9px; font-size: 13px; }
-  #next { min-width: 49px; }
-  #send { min-width: 52px; }
-  #input { padding-left: 9px; padding-right: 9px; }
+
+  form {
+    gap: 4px;
+    padding-left: 6px;
+    padding-right: 6px;
+  }
+
+  form .btn {
+    padding: 6px 8px;
+    font-size: 12px;
+  }
+
+  #next { min-width: 44px; }
+  #send { min-width: 46px; }
+  #input { padding-left: 8px; padding-right: 8px; }
   .ticker .stat { padding-left: 9px; padding-right: 9px; }
 }
 
@@ -1108,7 +1133,7 @@ form {
   #log { padding: 8px 14px; gap: 5px; }
   .bubble { padding: 6px 10px; font-size: 14px; }
   form { padding: 6px 10px; }
-  #input, form .btn { height: 38px; min-height: 38px; }
+  #input, form .btn { height: 30px; min-height: 30px; }
   .fine { padding-bottom: max(5px, env(safe-area-inset-bottom)); }
   .exit-card { padding: 16px; }
   .exit-icon { width: 42px; height: 42px; margin-bottom: 10px; }
@@ -1117,7 +1142,7 @@ form {
 /* Coarse pointers (touch targets >= 44px) */
 @media (pointer: coarse) {
   .btn, #input {
-    min-height: 44px;
+    min-height: 40px;
   }
 }
 
