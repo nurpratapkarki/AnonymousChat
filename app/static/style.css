@@ -1353,3 +1353,14 @@ form {
   .msg-tools { display: none; }
   .message-row .bubble { user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
 }
+
+/* Timestamps only after a 10 minute gap */
+.message-row::after { display: none; }
+.message-row.failed::after { display: block; content: "Not sent"; }
+
+.time-separator {
+  align-self: center;
+  margin: 14px 0 6px;
+  font: 500 11px/1 var(--sans);
+  opacity: 0.5;
+}

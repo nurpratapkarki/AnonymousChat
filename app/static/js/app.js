@@ -376,12 +376,24 @@
       addGestures(row, bubble, messageId);
     }
 
-    const stacked = append(row);
-    const previous = stacked.previousElementSibling;
+    const now = Date.now();
+    const last = [...log.querySelectorAll('.message-row')].pop();
+    const gap = last ? now - Number(last.dataset.sent) : 0;
+    row.dataset.sent = now;
 
-    if (previous && previous.classList.contains('message-row') &&
-        previous.classList.contains(side) && previous.dataset.time === row.dataset.time) {
-      previous.classList.add('has-next');
+    if (gap >= 10 * 60 * 1000) {
+      const stamp = document.createElement('div');
+      stamp.className = 'time-separator';
+      stamp.textContent = row.dataset.time;
+      append(stamp);
+    }
+
+    append(row);
+
+    // Group quick back-to-back messages from the same person
+    if (last && last === row.previousElementSibling &&
+        last.classList.contains(side) && gap < 60 * 1000) {
+      last.classList.add('has-next');
       row.classList.add('has-prev');
       scrollDown();
     }
