@@ -1,5 +1,6 @@
 import contextlib
 import json
+import logging
 import math
 import os
 from pathlib import Path
@@ -10,9 +11,12 @@ from fastapi.staticfiles import StaticFiles
 
 from app.matchmaker import Matchmaker
 from app.moderation import (
+    ModerationConfig,
+    ModerationDecision,
+    ModerationEngine,
     ModerationStore,
-    contains_blocked_term,
-    contains_warning_term,
+    ModerationStorageError,
+    resolve_client_ip,
 )
 from app.ratelimit import SlidingWindowLimiter
 
@@ -26,13 +30,14 @@ STATIC_DIR = BASE_DIR / "static"
 INDEX_FILE = STATIC_DIR / "landing.html"
 CHAT_FILE = STATIC_DIR / "index.html"
 
-MAX_TEXT = 2000
-
 # Rejected messages tolerated per minute before the socket is closed.
 STRIKE_RULES = ((5, 60.0),)
 
 CLOSE_NORMAL = 1000
 CLOSE_POLICY = 1008
+CLOSE_TRY_AGAIN_LATER = 1013
+
+logger = logging.getLogger(__name__)
 
 
 # --------------------------------------------------
@@ -42,10 +47,22 @@ CLOSE_POLICY = 1008
 app = FastAPI()
 
 matchmaker = Matchmaker()
+moderation_config = ModerationConfig.from_environment(os.environ)
 moderation_store = ModerationStore(
-    os.environ.get("ANONCHAT_MODERATION_DB", "anonchat.sqlite3")
+    os.environ.get("ANONCHAT_MODERATION_DB", "anonchat.sqlite3"),
+    config=moderation_config,
 )
 connections_by_ip: dict[str, set[WebSocket]] = {}
+
+
+def _moderation_engine() -> ModerationEngine:
+    """Build a lightweight engine around the current store.
+
+    Keeping this lookup dynamic retains test and deployment configurability when
+    the store is intentionally replaced during startup.
+    """
+
+    return ModerationEngine(moderation_store)
 
 
 # --------------------------------------------------
@@ -82,6 +99,8 @@ class ConnLimits:
 
 
 def _restriction_text(retry_after: int) -> str:
+    if retry_after <= 0:
+        return "This connection is restricted from chatting."
     if retry_after >= 24 * 60 * 60:
         duration = f"{math.ceil(retry_after / (24 * 60 * 60))} days"
     elif retry_after >= 60 * 60:
@@ -107,6 +126,18 @@ async def _send_restriction(
         "retry_after": retry_after,
         "id": msg_id if isinstance(msg_id, int) else None,
         "delivered": delivered,
+    })
+
+
+async def _send_temporary_failure(ws: WebSocket, frame: dict | None = None) -> None:
+    """Fail closed without exposing database implementation details."""
+
+    msg_id = frame.get("id") if frame else None
+    await ws.send_json({
+        "type": "system",
+        "event": "temporary_unavailable",
+        "text": "Chat is temporarily unavailable. Please try again later.",
+        "id": msg_id if isinstance(msg_id, int) else None,
     })
 
 
@@ -161,14 +192,20 @@ async def handle_frame(
 ) -> int | None:
     """Process one client frame. Returns a close code when needed."""
 
-    banned_until = moderation_store.active_ban_until(ip)
-    if banned_until is not None:
-        retry_after = max(1, math.ceil(banned_until - moderation_store.clock()))
-        await _send_restriction(ws, retry_after)
+    try:
+        existing_ban = _moderation_engine().check_ban(ip)
+    except ModerationStorageError:
+        logger.exception("Moderation storage failed while checking an active ban")
+        await _send_temporary_failure(ws)
+        return CLOSE_TRY_AGAIN_LATER
+    if existing_ban is not None:
+        await _send_restriction(ws, math.ceil(existing_ban.retry_after))
         return CLOSE_POLICY
 
     try:
         frame = json.loads(raw)
+        if not isinstance(frame, dict):
+            raise TypeError("frame must be an object")
         kind = frame["type"]
 
     except (ValueError, KeyError, TypeError):
@@ -180,68 +217,60 @@ async def handle_frame(
         return None
 
     if kind == "msg":
+        text = frame.get("text", "")
+        if not isinstance(text, str):
+            await ws.send_json({
+                "type": "system", "event": "error", "text": "Bad message.",
+                "id": frame.get("id") if isinstance(frame.get("id"), int) else None,
+            })
+            return None
+        command = text.strip()
 
-        text = str(frame.get("text", "")).strip()[:MAX_TEXT]
-
-        if text == "/exit":
+        if command == "/exit":
             return CLOSE_NORMAL
 
-        if text == "/next":
+        if command == "/next":
             await matchmaker.next_partner(ws)
 
-        elif text:
-            wait = moderation_store.check_message_rate_limit(ip)
-            if wait:
-                return await reject_message(
-                    ws,
-                    frame,
-                    wait,
-                    limits,
-                )
+        elif command:
+            try:
+                decision = _moderation_engine().evaluate_message(ip, text)
+            except ModerationStorageError:
+                logger.exception("Moderation storage failed while evaluating a message")
+                await _send_temporary_failure(ws, frame)
+                return CLOSE_TRY_AGAIN_LATER
 
-            blocked = contains_blocked_term(text)
-            warning_only = contains_warning_term(text)
-            if blocked or warning_only:
-                delivered = warning_only and not blocked
-                violations, banned_until = moderation_store.record_violation(ip)
-                if delivered:
-                    await matchmaker.relay(ws, text)
+            if decision.rate_limited:
+                return await reject_message(ws, frame, decision.retry_after, limits)
 
-                if banned_until is not None:
-                    retry_after = max(
-                        1,
-                        math.ceil(banned_until - moderation_store.clock()),
-                    )
-                    await _send_restriction(
-                        ws,
-                        retry_after,
-                        frame,
-                        delivered=delivered,
-                    )
-                    await matchmaker.disconnect(ws)
-                    await _restrict_other_connections(ip, ws, retry_after)
-                    return CLOSE_POLICY
-
-                msg_id = frame.get("id")
-                await ws.send_json({
-                    "type": "system",
-                    "event": "moderation_warning",
-                    "text": (
-                        "Please keep messages respectful. "
-                        + (
-                            "This message was delivered. "
-                            if delivered
-                            else "This message was not delivered. "
-                        )
-                        + "Further violations may temporarily block you from chatting."
-                    ),
-                    "id": msg_id if isinstance(msg_id, int) else None,
-                    "violations": violations,
-                    "delivered": delivered,
-                })
+            if decision.blocked and decision.reason == "blocked_term" and not decision.banned:
+                await _send_moderation_warning(ws, frame, decision, delivered=False)
                 return None
 
-            await matchmaker.relay(ws, text)
+            delivered = False
+            if decision.allowed:
+                # The original, unnormalized message is the only text relayed.
+                delivered = await matchmaker.relay(ws, text)
+
+            if decision.banned:
+                retry_after = math.ceil(decision.retry_after)
+                await _send_restriction(ws, retry_after, frame, delivered=delivered)
+                await matchmaker.disconnect(ws)
+                await _restrict_other_connections(ip, ws, retry_after)
+                return CLOSE_POLICY
+
+            if decision.warning:
+                await _send_moderation_warning(ws, frame, decision, delivered=delivered)
+
+            if decision.blocked:
+                # Covers validation failures without exposing implementation
+                # details or accidentally delivering the rejected text.
+                await ws.send_json({
+                    "type": "system",
+                    "event": "error",
+                    "text": "That message could not be sent.",
+                    "id": frame.get("id") if isinstance(frame.get("id"), int) else None,
+                })
 
     elif kind == "typing":
         await matchmaker.typing(ws)
@@ -253,6 +282,30 @@ async def handle_frame(
         return CLOSE_NORMAL
 
     return None
+
+
+async def _send_moderation_warning(
+    ws: WebSocket,
+    frame: dict,
+    decision: ModerationDecision,
+    *,
+    delivered: bool,
+) -> None:
+    """Use the established public WebSocket response without leaking rule data."""
+
+    msg_id = frame.get("id")
+    await ws.send_json({
+        "type": "system",
+        "event": "moderation_warning",
+        "text": (
+            "Please keep messages respectful. "
+            + ("This message was delivered. " if delivered else "This message was not delivered. ")
+            + "Further violations may temporarily block you from chatting."
+        ),
+        "id": msg_id if isinstance(msg_id, int) else None,
+        "violations": decision.violation_count,
+        "delivered": delivered,
+    })
 
 
 # --------------------------------------------------
@@ -273,11 +326,32 @@ async def ws_endpoint(ws: WebSocket) -> None:
         await ws.close(code=1011)
         return
 
-    ip = client.host
-    banned_until = moderation_store.active_ban_until(ip)
-    if banned_until is not None:
-        retry_after = max(1, math.ceil(banned_until - moderation_store.clock()))
-        await _send_restriction(ws, retry_after)
+    try:
+        ip = resolve_client_ip(
+            client.host,
+            ws.headers,
+            moderation_config.trusted_proxy_networks,
+        )
+    except ValueError:
+        # Invalid direct or trusted-forwarded addresses are not assigned an
+        # arbitrary identity bucket.
+        await ws.send_json({
+            "type": "system",
+            "event": "error",
+            "text": "Could not identify your connection address.",
+        })
+        await ws.close(code=CLOSE_POLICY)
+        return
+
+    try:
+        connection_decision = _moderation_engine().check_connection(ip)
+    except ModerationStorageError:
+        logger.exception("Moderation storage failed while accepting a connection")
+        await _send_temporary_failure(ws)
+        await ws.close(code=CLOSE_TRY_AGAIN_LATER)
+        return
+    if not connection_decision.allowed:
+        await _send_restriction(ws, math.ceil(connection_decision.retry_after))
         await ws.close(code=CLOSE_POLICY)
         return
 

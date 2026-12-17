@@ -4,7 +4,7 @@ from starlette.websockets import WebSocketDisconnect
 
 from app import main
 from app.matchmaker import Matchmaker
-from app.moderation import ModerationStore
+from app.moderation import ModerationConfig, ModerationStorageError, ModerationStore
 
 
 @pytest.fixture
@@ -17,7 +17,9 @@ def client(monkeypatch, tmp_path):
     )
     monkeypatch.setattr(main, "connections_by_ip", {})
     # Context manager form keeps every connection on one event loop.
-    with TestClient(main.app) as c:
+    # A real socket peer is always an IP address. The default TestClient peer
+    # name is deliberately rejected by the production IP validator.
+    with TestClient(main.app, client=("127.0.0.1", 50000)) as c:
         yield c
 
 
@@ -238,3 +240,20 @@ def test_stats_drop_when_people_leave(client):
         assert client.get("/api/stats").json()["waiting"] == 1
     s = client.get("/api/stats").json()
     assert s["online"] == 0 and s["waiting"] == 0
+
+
+def test_moderation_storage_failure_fails_closed(client, monkeypatch):
+    class UnavailableStore:
+        config = ModerationConfig()
+
+        @staticmethod
+        def active_ban_until(_ip):
+            raise ModerationStorageError("database unavailable")
+
+    monkeypatch.setattr(main, "moderation_store", UnavailableStore())
+    with client.websocket_connect("/ws") as socket:
+        response = socket.receive_json()
+        assert response["event"] == "temporary_unavailable"
+        with pytest.raises(WebSocketDisconnect) as exc:
+            socket.receive_json()
+    assert exc.value.code == 1013

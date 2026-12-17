@@ -2,7 +2,7 @@
 
 AnonChat is a lightweight, browser-based chat that pairs people with an available stranger. It uses FastAPI and WebSockets to match visitors, relay messages in real time, and report live service statistics. The frontend is plain HTML, CSS, and JavaScript; no frontend build step is required.
 
-Chats and connection state are held in server memory. Message content is relayed to the current partner and is not saved by the application. Abuse enforcement stores client IP addresses, violation counts, temporary ban expiries, and recent message timestamps in a local SQLite database; IP addresses can identify or be shared by multiple people. There are no accounts or message history. This is not a guarantee of anonymity or confidentiality at the network, browser, hosting, or server-operator level. Avoid sharing personal or sensitive information.
+Chats and connection state are held in server memory. Message content is relayed to the current partner and is not saved by the application. Abuse enforcement stores canonicalized client IP addresses, event timestamps, hashed duplicate-message fingerprints, bans, and audit records in a local SQLite database; IP addresses can identify or be shared by multiple people. There are no accounts or message history. This is not a guarantee of anonymity or confidentiality at the network, browser, hosting, or server-operator level. Avoid sharing personal or sensitive information.
 
 ## Features
 
@@ -10,8 +10,9 @@ Chats and connection state are held in server memory. Message content is relayed
 - Relays text messages and typing indicators between chat partners.
 - Lets either person leave a conversation and find another partner.
 - Shows live online, chatting, waiting, and message counts.
-- Applies shared per-IP message rate limits.
-- Warns on the first blocked-term message and escalates repeat violations to IP bans.
+- Applies persistent, shared per-IP message and connection rate limits.
+- Filters configured English and Nepali terms, with conservative evasion detection.
+- Records rolling violations, escalating bans, and privacy-conscious audit events.
 - Provides a responsive interface with light and dark color schemes.
 
 ## Requirements
@@ -66,7 +67,9 @@ With the development dependencies installed, run:
 python -m pytest
 ```
 
-The test suite covers WebSocket pairing and message handling, rate limiting, and live statistics.
+The suite covers WebSocket pairing and message handling, persistent rate limiting,
+filtering/evasion cases, IP handling, bans, schema upgrades, audit persistence, and
+concurrent SQLite writes.
 
 ## How to use
 
@@ -77,11 +80,89 @@ The test suite covers WebSocket pairing and message handling, rate limiting, and
 - **Typing:** Typing indicators are sent while composing a message and disappear after a short pause.
 - **Live statistics:** The ticker refreshes periodically. `online` counts connected sockets, `chatting` counts sockets currently paired, `waiting` counts people waiting for a partner, `msgs/min` counts messages successfully delivered in the last 60 seconds, and `sent so far` counts successfully delivered messages since the server started.
 
-Messages are limited to 2,000 characters. Per IP address, the server allows at most 5 messages in 5 seconds and 40 messages in 60 seconds, shared across that IP's connections. A message over either limit is dropped and the sender is notified; repeated rate-limit violations can close the connection. People sharing an IP address also share these limits and any moderation ban.
+## Moderation and abuse controls
 
-The local word filter is configured in `app/moderation.py`. Mild English profanity in `ENGLISH_WARNING_TERMS` is delivered with a warning; repeat violations still count toward the same ban escalation. Terms in `ENGLISH_BLOCKED_TERMS` are not delivered. Add Nepali words or phrases to `NEPALI_BLOCKED_TERMS` to keep them blocked, or to `NEPALI_WARNING_TERMS` for warning-only delivery. Matching is case-insensitive and checks whole words or phrases. This is a basic configurable term filter, not comprehensive hate-speech or harmful-content detection. For blocked terms, the first message is dropped with a warning. A second violation bans the IP for 10 minutes, the third for 10 hours, and the fourth and later violations for 14 days. The violation count persists and escalates across ban expiries.
+Messages are limited to 2,000 characters and are rejected rather than silently
+truncated. The original message is relayed unchanged only after moderation allows
+it. The filter applies Unicode NFKC normalization, case folding, whitespace and
+word-boundary-aware phrase matching, and conservative punctuation, repeated-letter,
+and Greek/Cyrillic homoglyph detection. It does not flag every non-ASCII character;
+ordinary Nepali and other non-Latin writing remains valid.
 
-Moderation records are stored in `anonchat.sqlite3` in the server's working directory by default. Set `ANONCHAT_MODERATION_DB` to use another SQLite file. Keep this database on persistent storage if bans must survive deployments or restarts.
+Warning terms are delivered with a warning. Blocked terms are never delivered, and
+blocked rules win if a term appears in both lists. A warning or block creates a
+timestamped violation. The default rolling window is 30 days: the first violation
+warns, the second creates a 10-minute ban, the third a 10-hour ban, and the fourth
+and later a 14-day ban. These are policy defaults, not identity proof: people behind
+one NAT or mobile carrier may share an IP.
+
+SQLite stores independent accepted/rejected message events for a 5-message/5-second
+burst limit, a 40-message/60-second limit, and duplicate-message detection (five
+identical normalized messages in 60 seconds). It also limits each IP to 20 WebSocket
+connections per minute. Three rate rejections in a minute create a 60-second
+cooldown. Rejected attempts are not recorded as accepted deliveries. Socket-local
+strikes still close a persistently abusive socket, but SQLite is the enforcement
+source of truth across sockets and restarts.
+
+`app/moderation.py` contains `ModerationConfig`, the centralized policy object.
+Defaults may be replaced in application configuration, and these environment
+variables provide common deployment overrides:
+
+| Variable | Purpose |
+| --- | --- |
+| `ANONCHAT_MODERATION_DB` | SQLite database path (default `anonchat.sqlite3`). |
+| `ANONCHAT_WARNING_TERMS` / `ANONCHAT_BLOCKED_TERMS` | Comma-separated term lists that replace the defaults. |
+| `ANONCHAT_MAX_MESSAGE_LENGTH` / `ANONCHAT_MAX_FILTER_INPUT` | Transport and filter input caps. |
+| `ANONCHAT_BURST_LIMIT` / `ANONCHAT_MESSAGES_PER_MINUTE` | Persistent message-rate thresholds. |
+| `ANONCHAT_DUPLICATE_LIMIT` / `ANONCHAT_CONNECTION_LIMIT` | Duplicate-message and session-creation thresholds. |
+| `ANONCHAT_TRUSTED_PROXIES` | Comma-separated trusted proxy IPs or CIDRs. |
+
+For a tailored escalation schedule, cooldown duration, retention period, or scoring
+weights, construct `ModerationConfig` with the desired values when the application
+starts. The `ban_escalation` tuple holds `(minimum_violations, duration_seconds)`
+pairs. Permanent bans require an explicit `manual_ban(..., duration=None)` action.
+
+### IP addresses and proxies
+
+The direct socket peer is validated with Python's `ipaddress` module; IPv4-mapped
+IPv6 addresses share their IPv4 bucket. `X-Forwarded-For` is ignored unless the
+direct peer belongs to `ANONCHAT_TRUSTED_PROXIES`. When a proxy is trusted, the
+right-most untrusted forwarded address is used. Do not set that variable merely
+because a client can send forwarded headers: doing so would allow identity spoofing.
+
+### Audit, manual actions, and retention
+
+The moderation database is initialized and migrated automatically at startup. The
+migration preserves the old `message_events` and `ip_moderation` records and keeps
+an existing unexpired legacy ban enforceable. New tables record violations, active
+and expired bans, connection/message rate events, explainable suspicion scores, and
+audit events with UUIDs. Audit data contains reasons, durations, sources, and small
+operational metadata; it does not contain complete private messages, passwords,
+cookies, tokens, or session IDs. Duplicate detection stores SHA-256 fingerprints,
+not message text.
+
+Administrative tooling can call the store directly after validating an operator's
+authorization (the anonymous public WebSocket has no moderation commands):
+
+```python
+from app.moderation import ModerationStore
+
+store = ModerationStore("anonchat.sqlite3")
+store.manual_ban("203.0.113.8", "operator review", duration=3600)
+store.manual_ban("203.0.113.8", "severe abuse")  # explicit permanent ban
+store.manual_unban("203.0.113.8", "appeal accepted")
+store.cleanup_expired_data()
+```
+
+The default retention period is 30 days. `cleanup_expired_data()` removes old event
+and audit rows and old revoked/expired bans, but never an active ban. Restrict access
+to the SQLite file, choose a retention period appropriate to your jurisdiction, and
+document the processing of IP addresses for your users.
+
+SQLite runs in WAL mode with foreign keys and a five-second busy timeout. This is a
+good fit for one ASGI worker and modest write volume. It remains a single-writer
+database, so high-volume or multi-host deployments need an intentionally designed
+shared moderation store; this application does not add Redis or another service.
 
 ## HTTP and WebSocket endpoints
 
@@ -100,7 +181,7 @@ The WebSocket endpoint accepts JSON frames with these client event types:
 {"type":"exit"}
 ```
 
-Message frames may also include an integer `id`; if a message is rate-limited, the server includes that ID in its notification so the browser can mark the message as not sent. The server responds with message frames, typing events, and system events such as `waiting`, `connected`, `partner_left`, `no_partner`, and `rate_limited`.
+Message frames may also include an integer `id`; if a message is rejected, the server includes that ID in its notification so the browser can mark the message as not sent. The server responds with message frames, typing events, and system events such as `waiting`, `connected`, `partner_left`, `no_partner`, `rate_limited`, `moderation_warning`, and `restricted`.
 
 `GET /api/stats` returns an object with `online`, `chatting`, `waiting`, `messages_total`, and `messages_per_minute` fields. These are aggregate in-memory counters; the endpoint does not return message text or user identities.
 
@@ -110,7 +191,8 @@ Message frames may also include an integer `id`; if a message is rate-limited, t
 app/
   main.py             FastAPI routes and WebSocket handling
   matchmaker.py       In-memory pairing, relay, and statistics
-  ratelimit.py        Sliding-window rate limiter
+  moderation.py       SQLite moderation policy, filtering, bans, and IP handling
+  ratelimit.py        Socket-local strike limiter
   static/
     index.html        Chat page
     js/app.js         Browser behavior and WebSocket client
@@ -119,6 +201,7 @@ tests/
   test_matchmaker.py  Pairing and relay tests
   test_ratelimit.py   Rate limiter tests
   test_ws.py          HTTP and WebSocket integration tests
+  test_moderation_strict.py  Moderation, migration, and concurrency tests
 pyproject.toml        Package metadata and development dependencies
 ```
 
@@ -126,5 +209,5 @@ pyproject.toml        Package metadata and development dependencies
 
 - Pairing, connections, and counters exist only in the running process and reset when it stops.
 - Run a single application worker if you want all visitors to share the same in-memory waiting queue and statistics. Multiple workers have separate state and cannot match visitors across workers.
-- The application has no authentication, persistence, or built-in moderation.
+- The application has no authentication; pairing state and message text are not persisted.
 - The root-level `index.html` is not the page served by the application; the active page and its assets are under `app/static/`.
