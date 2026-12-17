@@ -346,7 +346,7 @@
 
       case 'restricted':
         if (!f.delivered) markFailed(f.id);
-        restrictionMessage = f.text || 'This IP is temporarily restricted from chatting.';
+        restrictionMessage = f.text || 'You are temporarily blocked from chatting.';
         break;
 
       default:

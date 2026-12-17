@@ -84,7 +84,7 @@ def _restriction_text(retry_after: int) -> str:
         duration = f"{math.ceil(retry_after / 60)} minutes"
     else:
         duration = f"{retry_after} seconds"
-    return f"This IP is temporarily restricted from chatting. Try again in about {duration}."
+    return f"You are temporarily blocked from chatting. Try again in about {duration}."
 
 
 async def _send_restriction(
@@ -227,7 +227,7 @@ async def handle_frame(
                             if delivered
                             else "This message was not delivered. "
                         )
-                        + "Further violations will temporarily block this IP from chatting."
+                        + "Further violations may temporarily block you from chatting."
                     ),
                     "id": msg_id if isinstance(msg_id, int) else None,
                     "violations": violations,
