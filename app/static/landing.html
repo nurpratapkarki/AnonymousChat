@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#121211">
+<title>AnonChat: Talk to a Stranger</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body class="landing-body">
+  <div class="landing-shell">
+    <div class="ticker landing-ticker" aria-label="Service highlights">
+      <div class="live"><i></i>ephemeral</div>
+      <div class="stat"><b>0</b><span>accounts</span></div>
+      <div class="stat"><b>0</b><span>saved chats</span></div>
+      <div class="stat"><b>1:1</b><span>random pairing</span></div>
+      <div class="stat"><b>&lt;1s</b><span>instant match</span></div>
+    </div>
+
+    <header class="landing-header">
+      <a href="/" class="brand-link" aria-label="AnonChat home">
+        <div class="brand">
+          <span class="brand-mark" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square">
+              <path d="M4 5h16v11H9l-5 4V5z"/>
+            </svg>
+          </span>
+          <span class="brand-name">anon<em>chat</em></span>
+        </div>
+      </a>
+      <nav aria-label="Primary">
+        <a href="#how-it-works" class="nav-link">How it works</a>
+        <a href="/chat" class="btn solid nav-cta">Start Chat</a>
+      </nav>
+    </header>
+
+    <main class="landing-main">
+      <section class="hero" aria-labelledby="hero-title">
+        <div class="hero-copy">
+          <p class="eyebrow">No signup · No history · Live</p>
+          <h1 id="hero-title">Talk to a stranger.<br>Leave <em>no trace</em>.</h1>
+          <p class="hero-lead">
+            Direct text conversations with someone random. No profiles, no feeds, no saved transcripts. When either person leaves, the room disappears.
+          </p>
+          <div class="hero-actions">
+            <a href="/chat" class="btn solid cta-btn">
+              <span>Start Chatting</span>
+              <svg aria-hidden="true" viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square">
+                <path d="M4 10h12M11 5l5 5-5 5"/>
+              </svg>
+            </a>
+            <a href="#how-it-works" class="btn cta-secondary">How it works</a>
+          </div>
+          <p class="hero-note">Be kind. Use <code>/next</code> to switch or <code>/exit</code> to leave anytime.</p>
+        </div>
+
+        <div class="hero-visual" aria-hidden="true">
+          <div class="preview-window">
+            <div class="preview-bar">
+              <span class="preview-status"><i class="dot" data-state="connected"></i> Chatting with a stranger</span>
+              <span class="preview-tag">LIVE</span>
+            </div>
+            <div class="preview-log">
+              <div class="notice">You are now connected.</div>
+              <div class="bubble theirs" data-time="14:02">Hey! What’s keeping you up or keeping you busy today?</div>
+              <div class="bubble mine" data-time="14:02">Taking a quiet coffee break. You?</div>
+              <div class="bubble theirs" data-time="14:03">Same here. Nice to talk without algorithms for once.</div>
+              <div class="bubble typing"><i></i><i></i><i></i></div>
+            </div>
+            <div class="preview-composer">
+              <span class="preview-btn">Next</span>
+              <span class="preview-input">Type a message…</span>
+              <span class="preview-btn solid">Send</span>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section id="how-it-works" class="features" aria-labelledby="features-title">
+        <div class="section-head">
+          <p class="eyebrow">Principles</p>
+          <h2 id="features-title">Built for honest, fleeting conversation.</h2>
+        </div>
+
+        <div class="feature-grid">
+          <article class="feature-card">
+            <span class="feature-num">01</span>
+            <h3>Instant Pairing</h3>
+            <p>Open the room and get matched with the next person waiting. No usernames, avatars, or onboarding walls.</p>
+          </article>
+
+          <article class="feature-card">
+            <span class="feature-num">02</span>
+            <h3>Ephemeral by Design</h3>
+            <p>Messages are relayed in memory only for the active session. Close the tab or hit exit and it is gone.</p>
+          </article>
+
+          <article class="feature-card">
+            <span class="feature-num">03</span>
+            <h3>Effortless Control</h3>
+            <p>Switch partners anytime with <strong>Next</strong> or leave cleanly with <strong>Exit</strong>. Works on desktop, tablet, and phone.</p>
+          </article>
+        </div>
+      </section>
+    </main>
+
+    <footer class="landing-footer">
+      <p><strong>anon<em>chat</em></strong>. Be respectful. Nothing is saved.</p>
+      <a href="/chat" class="footer-link">Enter chat room →</a>
+    </footer>
+  </div>
+</body>
+</html>

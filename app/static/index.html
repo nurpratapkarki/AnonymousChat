@@ -4,39 +4,70 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="color-scheme" content="light dark">
-<meta name="theme-color" content="#27221b">
+<meta name="theme-color" content="#121211">
 <title>AnonChat</title>
-<link rel="stylesheet" href="style.css">
-<script src="js/app.js" defer></script>
+<link rel="stylesheet" href="/style.css">
+<script src="/js/app.js" defer></script>
 </head>
-<body>
+<body class="chat-body">
 <div class="shell">
   <div class="ticker" id="ticker" aria-label="Live numbers">
     <div class="live"><i></i>live</div>
-    <div class="stat" title="Everyone connected right now"><b id="s-online">–</b><span>online</span></div>
-    <div class="stat" title="People currently in a conversation"><b id="s-chatting">–</b><span>chatting</span></div>
-    <div class="stat" title="People waiting for a match"><b id="s-waiting">–</b><span>waiting</span></div>
-    <div class="stat" title="Messages delivered in the last 60 seconds"><b id="s-rate">–</b><span>msgs/min</span></div>
-    <div class="stat" title="Messages delivered since the server started"><b id="s-total">–</b><span>sent so far</span></div>
+    <div class="stat" title="Everyone connected right now"><b id="s-online">0</b><span>online</span></div>
+    <div class="stat" title="People currently in a conversation"><b id="s-chatting">0</b><span>chatting</span></div>
+    <div class="stat" title="People waiting for a match"><b id="s-waiting">0</b><span>waiting</span></div>
+    <div class="stat" title="Messages delivered in the last 60 seconds"><b id="s-rate">0</b><span>msgs/min</span></div>
+    <div class="stat" title="Messages delivered since the server started"><b id="s-total">0</b><span>sent so far</span></div>
   </div>
 
-  <header>
+  <header class="chat-header">
     <div class="brand">
-      <h1>anon<em>chat</em></h1>
+      <a href="/" class="brand-link" aria-label="AnonChat home">
+        <span class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square">
+            <path d="M4 5h16v11H9l-5 4V5z"/>
+          </svg>
+        </span>
+        <h1>anon<em>chat</em></h1>
+      </a>
       <p>Talk to a stranger. Nobody knows who you are.</p>
     </div>
-    <button type="button" id="exit" class="btn quiet" disabled>Exit</button>
+    <button type="button" id="exit" class="btn quiet" disabled>
+      <svg aria-hidden="true" viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square">
+        <path d="M8 4H4v12h4M12 6l4 4-4 4M16 10H8"/>
+      </svg>
+      <span>Exit</span>
+    </button>
   </header>
 
   <div class="statusbar">
     <i class="dot" id="dot" data-state="waiting"></i>
     <span id="status">Connecting…</span>
+    <span class="shortcut-hint" aria-hidden="true"><code>/next</code> · <code>/exit</code></span>
   </div>
 
   <div id="log" role="log" aria-live="polite" aria-relevant="additions"></div>
 
+  <section class="exit-screen" aria-labelledby="exit-heading">
+    <div class="exit-card">
+      <div class="exit-icon" aria-hidden="true">
+        <svg viewBox="0 0 32 32" width="32" height="32" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square">
+          <path d="M13 5H6v22h7"/>
+          <path d="M20 10l6 6-6 6"/>
+          <path d="M26 16H12"/>
+        </svg>
+      </div>
+      <p class="eyebrow">Session Ended</p>
+      <h2 id="exit-heading">You left the conversation.</h2>
+      <p class="exit-copy">
+        Nothing was saved and your chat room has been cleared. Start a new conversation whenever you are ready, or return home.
+      </p>
+    </div>
+  </section>
+
   <form id="form" autocomplete="off">
     <button type="button" id="next" class="btn" disabled>Next</button>
+    <a href="/" class="btn exit-home-link">Back to Home</a>
     <input
       id="input"
       type="text"
