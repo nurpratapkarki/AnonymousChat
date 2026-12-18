@@ -29,10 +29,7 @@ from .constants import (
     NEPALI_BLOCKED_TERMS,
     NEPALI_WARNING_TERMS,
 )
-
-
-class ModerationStorageError(RuntimeError):
-    """The moderation database could not safely complete an operation."""
+from .errors import ModerationStorageError
 
 
 @dataclass(frozen=True)
