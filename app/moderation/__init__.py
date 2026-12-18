@@ -34,6 +34,7 @@ from .errors import ModerationStorageError
 from .ip import _trusted_networks, canonicalize_ip, resolve_client_ip
 from .schema import initialize_schema
 from .audit import AuditMixin
+from .bans import BanMixin
 from .models import FilterResult, ModerationDecision, RateLimitResult, ViolationResult
 from .filtering import (
     MessageFilter,
@@ -64,7 +65,7 @@ from .filtering import (
 
 
 
-class ModerationStore(AuditMixin):
+class ModerationStore(AuditMixin, BanMixin):
     """SQLite repository for rate events, violations, bans and audits."""
 
     def __init__(
@@ -144,51 +145,8 @@ class ModerationStore(AuditMixin):
 
 
 
-    def _expire_bans(self, db: sqlite3.Connection, ip: str, now: float) -> None:
-        rows = db.execute(
-            """SELECT id, starts_at, ends_at FROM moderation_bans
-            WHERE ip = ? AND revoked_at IS NULL AND ends_at IS NOT NULL
-              AND ends_at <= ? AND expired_logged_at IS NULL""",
-            (ip, now),
-        ).fetchall()
-        for row in rows:
-            db.execute(
-                "UPDATE moderation_bans SET expired_logged_at = ? WHERE id = ?", (now, row["id"])
-            )
-            self._audit(
-                db,
-                ip,
-                "ban_expired",
-                "temporary_ban_expired",
-                now,
-                duration=float(row["ends_at"]) - float(row["starts_at"]),
-            )
 
-    def _active_ban_until(self, db: sqlite3.Connection, ip: str, now: float) -> float | None:
-        self._expire_bans(db, ip, now)
-        row = db.execute(
-            """SELECT SUM(CASE WHEN ends_at IS NULL THEN 1 ELSE 0 END) AS permanent_count,
-            MAX(ends_at) AS latest_end FROM moderation_bans
-            WHERE ip = ? AND revoked_at IS NULL AND (ends_at IS NULL OR ends_at > ?)""",
-            (ip, now),
-        ).fetchone()
-        active = (
-            float("inf")
-            if row["permanent_count"]
-            else (float(row["latest_end"]) if row["latest_end"] is not None else None)
-        )
-        # Old installations used this table. Keep its records intact and honour
-        # an unexpired legacy ban during upgrade.
-        legacy = db.execute("SELECT banned_until FROM ip_moderation WHERE ip = ?", (ip,)).fetchone()
-        if legacy is not None and float(legacy["banned_until"]) > now:
-            active = max(active or 0.0, float(legacy["banned_until"]))
-        return active
 
-    def active_ban_until(self, ip: str) -> float | None:
-        ip = self._canonical_ip(ip)
-        now = self.clock()
-        with self._write() as db:
-            return self._active_ban_until(db, ip, now)
 
     def _cooldown_until(self, db: sqlite3.Connection, ip: str, now: float) -> float | None:
         row = db.execute(
@@ -480,46 +438,7 @@ class ModerationStore(AuditMixin):
             self._maybe_cleanup(db, now)
             return RateLimitResult(True)
 
-    def _ban_duration(self, count: int) -> float | None:
-        rules = sorted(self.config.ban_escalation)
-        if rules and count > rules[-1][0]:
-            return self.config.extended_ban_duration
-        duration: float | None = None
-        for minimum, candidate in rules:
-            if count >= minimum:
-                duration = candidate
-        return duration
 
-    def _apply_ban(
-        self,
-        db: sqlite3.Connection,
-        ip: str,
-        now: float,
-        duration: float | None,
-        reason: str,
-        source: str,
-    ) -> float | None:
-        active, candidate = (
-            self._active_ban_until(db, ip, now),
-            (None if duration is None else now + duration),
-        )
-        # Never silently shorten an active longer or permanent ban.
-        if active == float("inf") or (
-            candidate is not None and active is not None and active >= candidate
-        ):
-            return active
-        db.execute(
-            """INSERT INTO moderation_bans (ip, starts_at, ends_at, reason, source, created_at)
-            VALUES (?, ?, ?, ?, ?, ?)""",
-            (ip, now, candidate, reason, source, now),
-        )
-        event_type = (
-            "permanent_ban"
-            if candidate is None
-            else ("manual_ban" if source == "manual" else "temporary_ban")
-        )
-        self._audit(db, ip, event_type, reason, now, duration=duration, source=source)
-        return float("inf") if candidate is None else candidate
 
     def record_violation(self, ip: str, reason: str = "content_policy") -> tuple[int, float | None]:
         result = self.record_violation_detail(ip, reason)
@@ -580,30 +499,7 @@ class ModerationStore(AuditMixin):
             )
             return ViolationResult(count, banned_until, review or manual_review)
 
-    def manual_ban(self, ip: str, reason: str, duration: float | None = None) -> float | None:
-        """Apply an explicit manual temporary or permanent ban."""
 
-        if duration is not None and duration <= 0:
-            raise ValueError("ban duration must be positive")
-        ip = self._canonical_ip(ip)
-        now = self.clock()
-        with self._write() as db:
-            return self._apply_ban(db, ip, now, duration, reason, "manual")
-
-    def manual_unban(self, ip: str, reason: str = "manual_unban") -> None:
-        """Revoke active bans while preserving their historical rows."""
-
-        ip = self._canonical_ip(ip)
-        now = self.clock()
-        with self._write() as db:
-            db.execute(
-                """UPDATE moderation_bans SET revoked_at = ? WHERE ip = ? AND revoked_at IS NULL
-                AND (ends_at IS NULL OR ends_at > ?)""",
-                (now, ip, now),
-            )
-            # Retain legacy row but ensure it no longer enforces a ban.
-            db.execute("UPDATE ip_moderation SET banned_until = ? WHERE ip = ?", (now, ip))
-            self._audit(db, ip, "manual_unban", reason, now, source="manual")
 
     def cleanup_expired_data(self) -> dict[str, int]:
         """Apply retention; active bans are never deleted."""
