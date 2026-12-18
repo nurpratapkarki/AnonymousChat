@@ -9,12 +9,15 @@ from pathlib import Path
 from .audit import AuditMixin
 from .bans import BanMixin
 from .config import ModerationConfig
-from .errors import ModerationStorageError
 from .ip import canonicalize_ip
 from .rate_limits import RateLimitMixin
 from .retention import RetentionMixin
 from .schema import initialize_schema
 from .violations import ViolationMixin
+
+
+class ModerationStorageError(RuntimeError):
+    """The moderation database could not safely complete an operation."""
 
 
 class ModerationStore(AuditMixin, BanMixin, RateLimitMixin, ViolationMixin, RetentionMixin):

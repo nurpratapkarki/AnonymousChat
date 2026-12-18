@@ -17,7 +17,6 @@ from .config import (
     NEPALI_WARNING_TERMS,
 )
 from .engine import ModerationEngine
-from .errors import ModerationStorageError
 from .filtering import (
     MessageFilter,
     _HOMOGLYPHS,
@@ -31,7 +30,7 @@ from .filtering import (
 )
 from .ip import _trusted_networks, canonicalize_ip, resolve_client_ip
 from .models import FilterResult, ModerationDecision, RateLimitResult, ViolationResult
-from .store import ModerationStore
+from .store import ModerationStorageError, ModerationStore
 
 __all__ = [
     "BAN_DURATIONS",
