@@ -120,7 +120,7 @@ cooldown. Rejected attempts are not recorded as accepted deliveries. Socket-loca
 strikes still close a persistently abusive socket, but SQLite is the enforcement
 source of truth across sockets and restarts.
 
-`app/moderation.py` contains `ModerationConfig`, the centralized policy object.
+`app/moderation/config.py` contains `ModerationConfig`, the centralized policy object.
 Defaults may be replaced in application configuration, and these environment
 variables provide common deployment overrides:
 
@@ -211,7 +211,20 @@ The server responds with message frames, reaction frames, typing events, and sys
 app/
   main.py                   FastAPI routes and WebSocket handling
   matchmaker.py             In-memory pairing, relay, and statistics
-  moderation.py             SQLite moderation policy, filtering, bans, and IP handling
+  moderation/
+    __init__.py             Stable public imports for the moderation package
+    audit.py                Audit metadata and event persistence
+    bans.py                 Ban lifecycle and manual ban operations
+    config.py               Policy configuration and compatibility constants
+    engine.py               Moderation policy orchestration
+    filtering.py            Text filtering, normalization, and fingerprints
+    ip.py                   IP canonicalization and trusted-proxy resolution
+    models.py               Moderation result data models
+    rate_limits.py          Persistent message and connection rate limits
+    retention.py            Expired-data cleanup and retention
+    schema.py               SQLite schema and migration initialization
+    store.py                SQLite connections and storage transactions
+    violations.py           Violation recording, scoring, and escalation
   ratelimit.py               Socket-local strike limiter
   limiter.py                 Empty placeholder
   static/
@@ -251,6 +264,7 @@ pyproject.toml               Package metadata and development dependencies
 - **No message storage.** Messages pass through server memory to the partner and are not written anywhere. Duplicate-message detection stores only SHA-256 fingerprints, and audit records hold reasons and durations rather than conversations.
 - **Bans expire and escalate.** IP addresses are shared by people on the same network or mobile carrier, so punishments start as a warning and grow from minutes to hours to days. Permanent bans are only possible through an explicit operator action.
 - **SQLite is the source of truth for enforcement.** Limits and bans survive restarts and apply across sockets, while socket-local strikes quickly cut off a connection that keeps misbehaving.
+- **Moderation is split by responsibility.** Filtering, storage, and policy live in separate modules; the public import path `app.moderation` stayed stable.
 - **Proxy headers are not trusted by default.** `X-Forwarded-For` is only read when the direct peer is a configured trusted proxy, which prevents visitors from faking their address to dodge bans.
 - **One worker, in memory.** Pairing state lives in a single process, which keeps the code simple and the matching instant. Scaling beyond one process would need a shared store, which is outside the scope of this project.
 - **Native ES modules, no build step.** The browser frontend uses native ES modules to organize its code without bundling. It uses DOM methods and `textContent` rather than `innerHTML`, so message text is never interpreted as markup.
