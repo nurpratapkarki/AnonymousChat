@@ -1,6 +1,8 @@
 import sqlite3
 
 from app.moderation import (
+    _HOMOGLYPHS,
+    _REPEATED_ASCII,
     BAN_DURATIONS,
     ENGLISH_BLOCKED_TERMS,
     ENGLISH_WARNING_TERMS,
@@ -16,8 +18,6 @@ from app.moderation import (
     ModerationStore,
     RateLimitResult,
     ViolationResult,
-    _HOMOGLYPHS,
-    _REPEATED_ASCII,
     _fingerprint,
     _is_word_character,
     _normalise_for_filter,

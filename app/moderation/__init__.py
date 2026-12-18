@@ -12,23 +12,24 @@ from .config import (
     ENGLISH_BLOCKED_TERMS,
     ENGLISH_WARNING_TERMS,
     MESSAGE_RULES,
-    ModerationConfig,
     NEPALI_BLOCKED_TERMS,
     NEPALI_WARNING_TERMS,
+    ModerationConfig,
 )
 from .engine import ModerationEngine
+from .filtering import _HOMOGLYPHS as _HOMOGLYPHS
+from .filtering import _REPEATED_ASCII as _REPEATED_ASCII
 from .filtering import (
     MessageFilter,
-    _HOMOGLYPHS,
-    _REPEATED_ASCII,
-    _fingerprint,
-    _is_word_character,
-    _normalise_for_filter,
-    _rule_pattern,
     contains_blocked_term,
     contains_warning_term,
 )
-from .ip import _trusted_networks, canonicalize_ip, resolve_client_ip
+from .filtering import _fingerprint as _fingerprint
+from .filtering import _is_word_character as _is_word_character
+from .filtering import _normalise_for_filter as _normalise_for_filter
+from .filtering import _rule_pattern as _rule_pattern
+from .ip import _trusted_networks as _trusted_networks
+from .ip import canonicalize_ip, resolve_client_ip
 from .models import FilterResult, ModerationDecision, RateLimitResult, ViolationResult
 from .store import ModerationStorageError, ModerationStore
 

@@ -5,9 +5,13 @@ import re
 import unicodedata
 from collections.abc import Sequence
 
-from .config import ENGLISH_BLOCKED_TERMS, ENGLISH_WARNING_TERMS, NEPALI_BLOCKED_TERMS, NEPALI_WARNING_TERMS
+from .config import (
+    ENGLISH_BLOCKED_TERMS,
+    ENGLISH_WARNING_TERMS,
+    NEPALI_BLOCKED_TERMS,
+    NEPALI_WARNING_TERMS,
+)
 from .models import FilterResult
-
 
 _HOMOGLYPHS = str.maketrans(
     {
@@ -67,8 +71,10 @@ _HOMOGLYPHS = str.maketrans(
 
 _REPEATED_ASCII = re.compile(r"([a-z])\1{3,}")
 
+
 def _is_word_character(char: str) -> bool:
     return char == "_" or unicodedata.category(char)[0] in {"L", "M", "N"}
+
 
 def _normalise_for_filter(text: str) -> tuple[str, bool, bool]:
     normalized = unicodedata.normalize("NFKC", text).casefold()
@@ -90,6 +96,7 @@ def _normalise_for_filter(text: str) -> tuple[str, bool, bool]:
     obfuscated = translated != normalized and mixed_script
     return translated, obfuscated, mixed_script
 
+
 def _rule_pattern(term: str) -> re.Pattern[str] | None:
     normalized, _, _ = _normalise_for_filter(term)
     tokens = [tok for tok in normalized.split() if tok]
@@ -104,6 +111,7 @@ def _rule_pattern(term: str) -> re.Pattern[str] | None:
     # do not accidentally match.
     joined = r"(?:[\W_]+)".join(token_patterns)
     return re.compile(rf"(?<!\w)(?:{joined})(?!\w)")
+
 
 class MessageFilter:
     """Term matching with conservative punctuation, repetition and homoglyph handling."""
@@ -137,6 +145,7 @@ class MessageFilter:
             mixed_script=mixed_script,
         )
 
+
 def contains_blocked_term(
     text: str,
     terms: tuple[str, ...] = ENGLISH_BLOCKED_TERMS + NEPALI_BLOCKED_TERMS,
@@ -145,6 +154,7 @@ def contains_blocked_term(
 
     return MessageFilter((), terms).evaluate(text).blocked
 
+
 def contains_warning_term(
     text: str,
     terms: tuple[str, ...] = ENGLISH_WARNING_TERMS + NEPALI_WARNING_TERMS,
@@ -152,6 +162,7 @@ def contains_warning_term(
     """Backwards-compatible convenience function for a warning-term check."""
 
     return MessageFilter(terms, ()).evaluate(text).warning
+
 
 def _fingerprint(text: str) -> str:
     """Non-reversible normalized duplicate key. Original message text is not stored."""
