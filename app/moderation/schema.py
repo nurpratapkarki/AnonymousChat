@@ -2,6 +2,56 @@ from __future__ import annotations
 
 import sqlite3
 
+from .ip import ip_key
+
+
+def _hash_ip_values(db: sqlite3.Connection, table: str) -> None:
+    for (ip,) in db.execute(f"SELECT DISTINCT ip FROM {table} WHERE ip IS NOT NULL").fetchall():
+        db.execute(f"UPDATE {table} SET ip = ? WHERE ip = ?", (ip_key(ip), ip))
+
+
+def _hash_legacy_bans(db: sqlite3.Connection) -> None:
+    bans: dict[str, tuple[int, float]] = {}
+    for ip, violations, banned_until in db.execute(
+        "SELECT ip, violations, banned_until FROM ip_moderation"
+    ):
+        key = ip_key(ip)
+        previous = bans.get(key)
+        bans[key] = (
+            max(int(violations), previous[0]) if previous else int(violations),
+            max(float(banned_until), previous[1]) if previous else float(banned_until),
+        )
+
+    db.execute("DELETE FROM ip_moderation")
+    db.executemany(
+        "INSERT INTO ip_moderation (ip, violations, banned_until) VALUES (?, ?, ?)",
+        ((ip, violations, banned_until) for ip, (violations, banned_until) in bans.items()),
+    )
+
+
+def _hash_unique_ip_rows(db: sqlite3.Connection, table: str, value_column: str) -> None:
+    rows: dict[str, tuple[float | None, float]] = {}
+    for ip, value, updated_at in db.execute(
+        f"SELECT ip, {value_column}, updated_at FROM {table} WHERE ip IS NOT NULL"
+    ):
+        key = ip_key(ip)
+        previous = rows.get(key)
+        merged_value = (
+            max(value for value in (value, previous[0]) if value is not None)
+            if value is not None or (previous and previous[0] is not None)
+            else None
+        )
+        rows[key] = (
+            merged_value,
+            max(float(updated_at), previous[1]) if previous else float(updated_at),
+        )
+
+    db.execute(f"DELETE FROM {table}")
+    db.executemany(
+        f"INSERT INTO {table} (ip, {value_column}, updated_at) VALUES (?, ?, ?)",
+        ((ip, value, updated_at) for ip, (value, updated_at) in rows.items()),
+    )
+
 
 def initialize_schema(db: sqlite3.Connection, now: float) -> None:
     db.execute("""CREATE TABLE IF NOT EXISTS schema_migrations (
@@ -61,18 +111,17 @@ def initialize_schema(db: sqlite3.Connection, now: float) -> None:
             db.execute(statement)
     db.execute("INSERT OR IGNORE INTO schema_migrations VALUES (?, ?)", (1, now))
 
-    # Version 2: identities are now hashed, so old raw-IP rows are useless
-    # and must not stay on disk.
+    # Version 2: hash existing IP identities before new writes use hashed keys.
     if db.execute("SELECT 1 FROM schema_migrations WHERE version = 2").fetchone() is None:
+        _hash_legacy_bans(db)
+        _hash_unique_ip_rows(db, "ip_moderation_state", "cooldown_until")
+        _hash_unique_ip_rows(db, "suspicion_scores", "score")
         for table in (
-            "ip_moderation",
             "message_events",
             "connection_events",
             "moderation_violations",
-            "ip_moderation_state",
             "moderation_bans",
             "moderation_audit_events",
-            "suspicion_scores",
         ):
-            db.execute(f"DELETE FROM {table}")
+            _hash_ip_values(db, table)
         db.execute("INSERT INTO schema_migrations VALUES (?, ?)", (2, now))

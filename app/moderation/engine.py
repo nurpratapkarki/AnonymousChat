@@ -107,9 +107,7 @@ class ModerationEngine:
                     retry_after=rate.retry_after,
                     review_required=review,
                 )
-            violation = self.store.record_violation_detail(
-                ip, "warning_term", device_id=device_id
-            )
+            violation = self.store.record_violation_detail(ip, "warning_term", device_id=device_id)
             # Preserve established UX: this frame delivers, then a resulting
             # escalation closes the session if required.
             return ModerationDecision(

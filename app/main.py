@@ -45,6 +45,7 @@ logger = logging.getLogger(__name__)
 # Application
 # --------------------------------------------------
 
+
 @contextlib.asynccontextmanager
 async def lifespan(_: FastAPI) -> AsyncGenerator[None, None]:
     validate_ban_secret()

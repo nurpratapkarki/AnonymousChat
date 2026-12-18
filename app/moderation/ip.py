@@ -64,6 +64,7 @@ def resolve_client_ip(
 # Privacy-friendly keys: only hashes are ever stored
 # ---------------------------------------------------------------
 
+
 def _master_secret() -> bytes:
     secret = os.environ.get("BAN_SECRET")
     if not secret:

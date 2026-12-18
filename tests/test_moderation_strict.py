@@ -16,6 +16,7 @@ from app.moderation import (
     canonicalize_ip,
     resolve_client_ip,
 )
+from app.moderation.ip import ip_key
 
 
 class FakeClock:
@@ -148,14 +149,32 @@ def test_schema_upgrade_preserves_legacy_tables_and_bans(tmp_path):
             CREATE TABLE message_events (ip TEXT NOT NULL, occurred_at REAL NOT NULL);
             CREATE TABLE ip_moderation (ip TEXT PRIMARY KEY, violations INTEGER NOT NULL, banned_until REAL NOT NULL);
             INSERT INTO ip_moderation VALUES ('192.0.2.66', 4, 2000);
+            INSERT INTO ip_moderation VALUES ('2001:db8::1', 2, 1500);
+            INSERT INTO ip_moderation VALUES ('2001:db8::2', 4, 3000);
+            INSERT INTO message_events VALUES ('192.0.2.66', 1000);
         """)
     clock = FakeClock()
     store = ModerationStore(path, clock=clock)
     assert store.active_ban_until("192.0.2.66") == 2_000
+    assert store.active_ban_until("2001:db8::3") == 3_000
     with sqlite3.connect(path) as db:
         columns = {row[1] for row in db.execute("PRAGMA table_info(message_events)")}
         assert {"ip", "occurred_at", "event_type", "fingerprint"} <= columns
-        assert db.execute("SELECT violations FROM ip_moderation").fetchone()[0] == 4
+        assert (
+            db.execute(
+                "SELECT violations FROM ip_moderation WHERE ip = ?",
+                (ip_key("192.0.2.66"),),
+            ).fetchone()[0]
+            == 4
+        )
+        assert (
+            db.execute(
+                "SELECT COUNT(*) FROM ip_moderation WHERE ip = ?",
+                (ip_key("2001:db8::4"),),
+            ).fetchone()[0]
+            == 1
+        )
+        assert db.execute("SELECT ip FROM message_events").fetchone()[0] == ip_key("192.0.2.66")
 
 
 def test_concurrent_connection_checks_are_transactional(tmp_path):
