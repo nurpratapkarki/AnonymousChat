@@ -1,0 +1,210 @@
+import { exitBtn, input, nextBtn } from './dom.js';
+import {
+  addNotice,
+  addWaitingCard,
+  bumpUnread,
+  clearLog,
+  hideTyping,
+  markFailed,
+  setPaired,
+  setStatus,
+  showTyping,
+} from './log.js';
+import { addMessage } from './messages.js';
+import { getReactions, REACTION_EMOJI, renderReactions } from './reactions.js';
+import { pullStats } from './stats.js';
+import { state } from './state.js';
+
+const BASE_TITLE = 'OnlineWStrangers';
+
+function wsUrl() {
+  return (location.protocol === 'https:' ? 'wss://' : 'ws://') +
+    location.host + '/ws';
+}
+
+function handleSystem(f) {
+  switch (f.event) {
+    case 'waiting':
+      clearLog();
+      setPaired(false);
+      setStatus('Looking for a stranger…', 'waiting');
+      addWaitingCard();
+      break;
+
+    case 'connected':
+      clearLog();
+      setPaired(true);
+      setStatus('Chatting with a stranger', 'connected');
+      addNotice(f.text || 'You are now connected.');
+      break;
+
+    case 'partner_left':
+      hideTyping();
+      setPaired(false);
+      setStatus('Stranger left. Press Next to find someone new.', 'left');
+      addNotice(f.text || 'The stranger left the chat.');
+      break;
+
+    case 'rate_limited':
+      markFailed(f.id);
+      addNotice(f.text || 'You are sending messages too quickly.');
+      break;
+
+    case 'moderation_warning':
+      if (!f.delivered) markFailed(f.id);
+      addNotice(f.text || 'Please keep the chat respectful.');
+      break;
+
+    case 'restricted':
+      if (!f.delivered) markFailed(f.id);
+      state.restrictionMessage = f.text || 'You are temporarily blocked from chatting.';
+      break;
+
+    default:
+      addNotice(f.text || 'Something went wrong.');
+  }
+}
+
+export function send(obj) {
+  if (state.ws && state.ws.readyState === WebSocket.OPEN) {
+    state.ws.send(JSON.stringify(obj));
+    return true;
+  }
+  return false;
+}
+
+function handleFrame(f) {
+  if (f.type === 'msg') {
+    hideTyping();
+    addMessage(
+      String(f.text ?? ''),
+      false,
+      typeof f.message_id === 'string' ? f.message_id : undefined,
+      typeof f.reply_to === 'string' ? f.reply_to : undefined,
+      undefined,
+      send,
+    );
+    bumpUnread();
+  } else if (f.type === 'reaction') {
+    if (!state.messageNodes.has(f.message_id) || !REACTION_EMOJI.includes(f.emoji) ||
+        typeof f.active !== 'boolean') return;
+
+    const reactionState = getReactions(f.message_id);
+    const actor = f.actor === 'mine' ? 'mine' : 'theirs';
+
+    if (f.active) reactionState[actor] = f.emoji;
+    else if (reactionState[actor] === f.emoji) reactionState[actor] = null;
+
+    renderReactions(f.message_id, send);
+  } else if (f.type === 'typing') {
+    if (state.paired) showTyping();
+  } else if (f.type === 'system') {
+    handleSystem(f);
+  }
+}
+
+function onClosed(code) {
+  const kicked = code === 1008;
+  const restricted = Boolean(state.restrictionMessage);
+
+  hideTyping();
+  setPaired(false);
+
+  setStatus(
+    state.leaving
+      ? 'You left the chat'
+      : restricted
+        ? 'Chat restricted'
+        : kicked
+          ? 'Disconnected: too many messages'
+          : 'Disconnected',
+    state.leaving ? 'left' : 'off',
+  );
+
+  if (!state.leaving) {
+    addNotice(
+      restricted
+        ? state.restrictionMessage
+        : kicked
+          ? 'You were disconnected for sending messages too fast.'
+          : 'Connection lost.',
+    );
+  }
+
+  state.restrictionMessage = '';
+  nextBtn.textContent = 'New chat';
+  nextBtn.disabled = false;
+  exitBtn.disabled = true;
+  input.placeholder = 'Press New chat to start';
+
+  state.ws = null;
+}
+
+export function connect() {
+  state.leaving = false;
+  state.restrictionMessage = '';
+
+  clearLog();
+  setPaired(false);
+  setStatus('Connecting…', 'waiting');
+
+  nextBtn.textContent = 'Next';
+  nextBtn.disabled = true;
+  exitBtn.disabled = true;
+
+  let sock;
+
+  try {
+    sock = new WebSocket(wsUrl());
+  } catch {
+    setStatus('Unable to connect', 'off');
+    nextBtn.textContent = 'Retry';
+    nextBtn.disabled = false;
+    addNotice('Could not create a WebSocket connection.');
+    return;
+  }
+
+  state.ws = sock;
+
+  sock.onopen = () => {
+    if (sock !== state.ws) return;
+    nextBtn.disabled = false;
+    exitBtn.disabled = false;
+  };
+
+  sock.onmessage = (e) => {
+    if (sock !== state.ws) return;
+
+    let f;
+    try {
+      f = JSON.parse(e.data);
+    } catch {
+      return;
+    }
+
+    handleFrame(f);
+  };
+
+  sock.onerror = () => {
+    if (sock === state.ws) {
+      setStatus('Connection error', 'off');
+    }
+  };
+
+  sock.onclose = (e) => {
+    if (sock === state.ws) onClosed(e.code);
+  };
+}
+
+export function exitChat() {
+  state.leaving = true;
+  send({ type: 'exit' });
+}
+
+export function onVisibilityChange() {
+  if (!document.hidden) {
+    state.unread = 0;
+    document.title = BASE_TITLE;
+    pullStats();
+  }
+}

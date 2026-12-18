@@ -439,8 +439,8 @@ async def ws_endpoint(ws: WebSocket) -> None:
 # Keep this LAST because mounting at "/" catches all
 # remaining HTTP paths.
 #
-# /style.css  -> static/style.css
-# /js/app.js  -> static/js/app.js
+# /css/base.css -> static/css/base.css
+# /js/main.js   -> static/js/main.js
 #
 # The explicit "/" route above serves index.html.
 
