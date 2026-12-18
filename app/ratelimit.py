@@ -2,6 +2,7 @@
 
 One instance per connection, so state disappears with the socket.
 """
+
 from __future__ import annotations
 
 import time

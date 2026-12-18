@@ -1,0 +1,17 @@
+export const state = {
+  ws: null,
+  paired: false,
+  leaving: false,
+  restrictionMessage: '',
+  lastTypingSent: 0,
+  typingEl: null,
+  hideTimer: null,
+  confirmTimer: null,
+  msgId: 0,
+  unread: 0,
+  messageNodes: new Map(),
+  messageTexts: new Map(),
+  messageReactions: new Map(),
+  replyTarget: null,
+  messageKey: Date.now().toString(36) + '-' + Math.random().toString(36).slice(2),
+};

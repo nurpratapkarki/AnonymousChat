@@ -4,6 +4,7 @@ No web framework imports. A socket is anything with an async
 `send_json(frame)` method, which Starlette's WebSocket already has.
 All state is in memory and disappears when the process stops.
 """
+
 from __future__ import annotations
 
 import time
@@ -31,7 +32,7 @@ class Matchmaker:
         self._message_ids: dict[Any, set[str]] = {}
         self._clock = clock
         self.messages_total = 0
-        self._recent: deque[float] = deque()   # delivery times, last 60s only
+        self._recent: deque[float] = deque()  # delivery times, last 60s only
 
     # ---- small helpers -------------------------------------------------
 
@@ -191,7 +192,7 @@ class Matchmaker:
         self._recent.append(now)
         self.messages_total += 1
 
-    def stats(self) -> dict:
+    def stats(self) -> dict[str, int]:
         """Anonymous totals only. Counts delivered messages, never their content."""
         self._prune(self._clock())
         return {

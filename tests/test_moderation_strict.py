@@ -1,4 +1,5 @@
 """Focused tests for the production moderation policy and SQLite repository."""
+
 from __future__ import annotations
 
 import sqlite3
@@ -10,8 +11,8 @@ from app.moderation import (
     MessageFilter,
     ModerationConfig,
     ModerationEngine,
-    ModerationStore,
     ModerationStorageError,
+    ModerationStore,
     canonicalize_ip,
     resolve_client_ip,
 )
@@ -49,11 +50,14 @@ def test_ip_canonicalization_and_forwarded_header_trust_boundaries():
     assert canonicalize_ip("::ffff:192.0.2.4") == "192.0.2.4"
     assert canonicalize_ip("2001:0db8::1") == "2001:db8::1"
     assert resolve_client_ip("198.51.100.9", {"x-forwarded-for": "203.0.113.8"}) == "198.51.100.9"
-    assert resolve_client_ip(
-        "10.0.0.4",
-        {"X-Forwarded-For": "203.0.113.8, 10.0.0.5"},
-        ("10.0.0.0/8",),
-    ) == "203.0.113.8"
+    assert (
+        resolve_client_ip(
+            "10.0.0.4",
+            {"X-Forwarded-For": "203.0.113.8, 10.0.0.5"},
+            ("10.0.0.0/8",),
+        )
+        == "203.0.113.8"
+    )
     with pytest.raises(ValueError):
         resolve_client_ip("10.0.0.4", {"x-forwarded-for": "not-an-ip"}, ("10.0.0.0/8",))
 
@@ -125,7 +129,9 @@ def test_expired_ban_and_audit_log_are_persisted_without_message_text(tmp_path):
     assert store.active_ban_until(ip) is None
 
     with sqlite3.connect(path) as db:
-        audit = db.execute("SELECT event_type, reason, metadata_json FROM moderation_audit_events").fetchall()
+        audit = db.execute(
+            "SELECT event_type, reason, metadata_json FROM moderation_audit_events"
+        ).fetchall()
         serialized = " ".join(" ".join(str(value) for value in row) for row in audit)
         assert "private text" not in serialized
         assert "ban_expired" in serialized
@@ -163,7 +169,12 @@ def test_concurrent_connection_checks_are_transactional(tmp_path):
         outcomes = list(workers.map(check, range(16)))
     assert all(outcomes)
     with sqlite3.connect(store.path) as db:
-        assert db.execute("SELECT COUNT(*) FROM connection_events WHERE event_type = 'accepted'").fetchone()[0] == 16
+        assert (
+            db.execute(
+                "SELECT COUNT(*) FROM connection_events WHERE event_type = 'accepted'"
+            ).fetchone()[0]
+            == 16
+        )
 
 
 def test_rollback_and_retention_do_not_remove_an_active_ban(tmp_path, monkeypatch):

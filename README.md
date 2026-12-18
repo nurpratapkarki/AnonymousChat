@@ -209,20 +209,40 @@ The server responds with message frames, reaction frames, typing events, and sys
 
 ```text
 app/
-  main.py             FastAPI routes and WebSocket handling
-  matchmaker.py       In-memory pairing, relay, and statistics
-  moderation.py       SQLite moderation policy, filtering, bans, and IP handling
-  ratelimit.py        Socket-local strike limiter
+  main.py                   FastAPI routes and WebSocket handling
+  matchmaker.py             In-memory pairing, relay, and statistics
+  moderation.py             SQLite moderation policy, filtering, bans, and IP handling
+  ratelimit.py               Socket-local strike limiter
+  limiter.py                 Empty placeholder
   static/
-    index.html        Chat page
-    js/app.js         Browser behavior, WebSocket client, replies, reactions, gestures
-    style.css         Responsive styles, message bubbles, replies, and reactions
+    index.html               Chat page
+    landing.html             Landing page
+    css/
+      base.css               Shared palette, reset, and components
+      landing.css            Landing page styles
+      chat.css               Chat shell, composer, and exit screen
+      messages.css           Message bubbles, replies, and reactions
+      responsive.css         Responsive and reduced-motion rules
+    js/
+      app.js                 Compatibility entry point
+      main.js                Startup and event wiring
+      dom.js                 DOM element lookups
+      state.js               Shared mutable state
+      viewport.js            Mobile viewport and keyboard handling
+      stats.js               Live statistics ticker
+      log.js                 Chat log, notices, and typing indicator
+      messages.js            Message creation, replies, and grouping
+      reactions.js           Reaction state and picker
+      gestures.js             Long-press and swipe gestures
+      socket.js               WebSocket connection and frame handling
 tests/
-  test_matchmaker.py  Pairing and relay tests
-  test_ratelimit.py   Rate limiter tests
-  test_ws.py          HTTP and WebSocket integration tests
+  test_matchmaker.py         Pairing and relay tests
+  test_ratelimit.py          Rate limiter tests
+  test_ws.py                 HTTP and WebSocket integration tests
+  test_moderation.py         Moderation policy tests
   test_moderation_strict.py  Moderation, migration, and concurrency tests
-pyproject.toml        Package metadata and development dependencies
+.github/workflows/ci.yml     Ruff and pytest checks
+pyproject.toml               Package metadata and development dependencies
 ```
 
 ## Design decisions
@@ -233,7 +253,7 @@ pyproject.toml        Package metadata and development dependencies
 - **SQLite is the source of truth for enforcement.** Limits and bans survive restarts and apply across sockets, while socket-local strikes quickly cut off a connection that keeps misbehaving.
 - **Proxy headers are not trusted by default.** `X-Forwarded-For` is only read when the direct peer is a configured trusted proxy, which prevents visitors from faking their address to dodge bans.
 - **One worker, in memory.** Pairing state lives in a single process, which keeps the code simple and the matching instant. Scaling beyond one process would need a shared store, which is outside the scope of this project.
-- **Plain HTML, CSS, and JavaScript.** There is no build step, and the interface is built with DOM methods and `textContent` rather than `innerHTML`, so message text is never interpreted as markup.
+- **Native ES modules, no build step.** The browser frontend uses native ES modules to organize its code without bundling. It uses DOM methods and `textContent` rather than `innerHTML`, so message text is never interpreted as markup.
 - **Replies are built outside the bubble.** The quoted message and its "replied to" label sit above the real message and tuck behind it, in the style of common messaging apps. On touch screens the whole message slides together when swiped.
 
 ## Deploying publicly
