@@ -2,18 +2,29 @@
 
 OnlineWStrangers is a lightweight, browser-based chat that pairs people with an available stranger. It uses FastAPI and WebSockets to match visitors, relay messages in real time, and report live service statistics. The frontend is plain HTML, CSS, and JavaScript; no frontend build step is required.
 
+<!--
+  Add a screenshot or a short screen recording here. A GIF showing a reply and a
+  reaction on a phone-sized window works well, for example:
+  ![Chat demo](docs/demo.gif)
+-->
+
 Chats and connection state are held in server memory. Message content is relayed to the current partner and is not saved by the application. Abuse enforcement stores canonicalized client IP addresses, event timestamps, hashed duplicate-message fingerprints, bans, and audit records in a local SQLite database; IP addresses can identify or be shared by multiple people. There are no accounts or message history. This is not a guarantee of anonymity or confidentiality at the network, browser, hosting, or server-operator level. Avoid sharing personal or sensitive information.
 
 ## Features
 
 - Automatically pairs each new connection with the next person waiting.
 - Relays text messages and typing indicators between chat partners.
+- Replies to a specific message, shown as a quoted bubble above the reply with a "You replied to Stranger" style label.
+- Emoji reactions on any message, with one reaction per person.
+- Copies any message to the clipboard, with a visible confirmation.
+- Groups quick back-to-back messages from the same person into one tidy block.
 - Lets either person leave a conversation and find another partner.
 - Shows live online, chatting, waiting, and message counts.
 - Applies persistent, shared per-IP message and connection rate limits.
 - Filters configured English and Nepali terms, with conservative evasion detection.
 - Records rolling violations, escalating bans, and privacy-conscious audit events.
-- Provides a responsive interface with light and dark color schemes.
+- Provides a responsive interface for desktop, tablet, phone, and landscape phone, with light and dark color schemes and a strict two-color palette.
+- Keeps the newest messages visible when a mobile keyboard opens, and shows an unread count in the browser tab while the page is in the background.
 
 ## Requirements
 
@@ -59,6 +70,8 @@ uvicorn app.main:app --host 0.0.0.0 --port 8000
 
 Use the host machine's local network IP address from those devices. Binding to `0.0.0.0` exposes the development server to reachable networks; only do this on a trusted network. For public deployment, use an appropriately configured production ASGI server and HTTPS-capable reverse proxy so WebSocket connections use `wss://`.
 
+Note that browsers only allow the modern clipboard API on HTTPS pages and on `localhost`. When the page is opened over plain HTTP, for example from another device on your network, the copy button falls back to an older method that still works in most browsers.
+
 ## Run the tests
 
 With the development dependencies installed, run:
@@ -78,6 +91,9 @@ concurrent SQLite writes.
 - **Exit:** Select **Exit** to leave the chat and close your connection.
 - **Text commands:** `/next` switches partners and `/exit` leaves the chat.
 - **Typing:** Typing indicators are sent while composing a message and disappear after a short pause.
+- **Reply:** On a computer, hover over a message and press the reply button. On a touch screen, swipe a message to the right. A preview of the quoted message appears above the input; send your message to post the reply, or cancel the preview to drop it.
+- **React:** On a computer, hover over a message and press the smiley button. On a touch screen, press and hold the message. Choose one of five emoji; choosing a different one replaces your reaction and choosing the same one removes it.
+- **Copy:** Open the same menu and press the copy button. A tick confirms the text was copied. Pressing Escape closes any open menu.
 - **Live statistics:** The ticker refreshes periodically. `online` counts connected sockets, `chatting` counts sockets currently paired, `waiting` counts people waiting for a partner, `msgs/min` counts messages successfully delivered in the last 60 seconds, and `sent so far` counts successfully delivered messages since the server started.
 
 ## Moderation and abuse controls
@@ -170,18 +186,22 @@ shared moderation store; this application does not add Redis or another service.
 | --- | --- |
 | `GET /` | Serves the chat interface. |
 | `GET /api/stats` | Returns live aggregate counters as JSON. |
-| `WS /ws` | Accepts chat, typing, next, and exit events. |
+| `WS /ws` | Accepts chat, typing, reaction, next, and exit events. |
 
 The WebSocket endpoint accepts JSON frames with these client event types:
 
 ```json
-{"type":"msg","text":"Hello"}
+{"type":"msg","text":"Hello","id":1,"message_id":"k3x9-1"}
+{"type":"msg","text":"Same here","id":2,"message_id":"k3x9-2","reply_to":"p7q2-5"}
+{"type":"reaction","message_id":"p7q2-5","emoji":"👍","active":true}
 {"type":"typing"}
 {"type":"next"}
 {"type":"exit"}
 ```
 
-Message frames may also include an integer `id`; if a message is rejected, the server includes that ID in its notification so the browser can mark the message as not sent. The server responds with message frames, typing events, and system events such as `waiting`, `connected`, `partner_left`, `no_partner`, `rate_limited`, `moderation_warning`, and `restricted`.
+Message frames carry an integer `id` that is local to the sender, and a string `message_id` that identifies the message to both people in the chat. A reply adds `reply_to`, the `message_id` of the message being answered; the browser looks the quoted text up from messages it already displays, so the quote is never sent over the wire. A reaction frame names the target `message_id`, one of the supported emoji (❤️ 😂 👍 😮 😢), and whether it is being added (`active: true`) or removed (`active: false`). If a message is rejected, the server includes the integer `id` in its notification so the browser can mark the message as not sent.
+
+The server responds with message frames, reaction frames, typing events, and system events such as `waiting`, `connected`, `partner_left`, `no_partner`, `rate_limited`, `moderation_warning`, and `restricted`.
 
 `GET /api/stats` returns an object with `online`, `chatting`, `waiting`, `messages_total`, and `messages_per_minute` fields. These are aggregate in-memory counters; the endpoint does not return message text or user identities.
 
@@ -195,8 +215,8 @@ app/
   ratelimit.py        Socket-local strike limiter
   static/
     index.html        Chat page
-    js/app.js         Browser behavior and WebSocket client
-    style.css         Responsive styles
+    js/app.js         Browser behavior, WebSocket client, replies, reactions, gestures
+    style.css         Responsive styles, message bubbles, replies, and reactions
 tests/
   test_matchmaker.py  Pairing and relay tests
   test_ratelimit.py   Rate limiter tests
@@ -205,9 +225,32 @@ tests/
 pyproject.toml        Package metadata and development dependencies
 ```
 
+## Design decisions
+
+- **Text only, no file sharing.** Files are where most abuse, malware, and legal exposure on anonymous chat sites come from, so the app deliberately relays text and nothing else.
+- **No message storage.** Messages pass through server memory to the partner and are not written anywhere. Duplicate-message detection stores only SHA-256 fingerprints, and audit records hold reasons and durations rather than conversations.
+- **Bans expire and escalate.** IP addresses are shared by people on the same network or mobile carrier, so punishments start as a warning and grow from minutes to hours to days. Permanent bans are only possible through an explicit operator action.
+- **SQLite is the source of truth for enforcement.** Limits and bans survive restarts and apply across sockets, while socket-local strikes quickly cut off a connection that keeps misbehaving.
+- **Proxy headers are not trusted by default.** `X-Forwarded-For` is only read when the direct peer is a configured trusted proxy, which prevents visitors from faking their address to dodge bans.
+- **One worker, in memory.** Pairing state lives in a single process, which keeps the code simple and the matching instant. Scaling beyond one process would need a shared store, which is outside the scope of this project.
+- **Plain HTML, CSS, and JavaScript.** There is no build step, and the interface is built with DOM methods and `textContent` rather than `innerHTML`, so message text is never interpreted as markup.
+- **Replies are built outside the bubble.** The quoted message and its "replied to" label sit above the real message and tuck behind it, in the style of common messaging apps. On touch screens the whole message slides together when swiped.
+
+## Deploying publicly
+
+- Serve the app over HTTPS behind a reverse proxy so the browser uses `wss://`. Make sure the proxy forwards WebSocket upgrades and does not close idle connections too quickly.
+- Set `ONLINEWSTRANGERS_TRUSTED_PROXIES` to your proxy's address so bans apply to real visitors and not to the proxy itself.
+- Run a single worker, and keep the SQLite file in a location only the application can read and write.
+- Keep secrets and private term lists in environment variables, not in the repository.
+- Publish a short terms page and privacy notice that say what is logged and for how long, add an adults-only notice, and consider a report button. Rules differ between countries, so get proper legal advice before running a public service at scale.
+
 ## Runtime and data notes
 
 - Pairing, connections, and counters exist only in the running process and reset when it stops.
 - Run a single application worker if you want all visitors to share the same in-memory waiting queue and statistics. Multiple workers have separate state and cannot match visitors across workers.
 - The application has no authentication; pairing state and message text are not persisted.
 - The root-level `index.html` is not the page served by the application; the active page and its assets are under `app/static/`.
+
+## Credits
+
+The reply arrow icon is from [Material Icons](https://fonts.google.com/icons) by Google, used under the Apache License 2.0.
