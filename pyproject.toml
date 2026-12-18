@@ -19,7 +19,7 @@ dev = [
 ]
 
 [tool.setuptools]
-packages = ["app"]
+packages = ["app", "app.moderation"]
 
 [tool.pytest.ini_options]
 pythonpath = ["."]
