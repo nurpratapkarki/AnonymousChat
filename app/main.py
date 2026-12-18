@@ -14,12 +14,11 @@ from app.moderation import (
     ModerationConfig,
     ModerationDecision,
     ModerationEngine,
-    ModerationStore,
     ModerationStorageError,
+    ModerationStore,
     resolve_client_ip,
 )
 from app.ratelimit import SlidingWindowLimiter
-
 
 # --------------------------------------------------
 # Configuration
@@ -69,6 +68,7 @@ def _moderation_engine() -> ModerationEngine:
 # HTTP Routes
 # --------------------------------------------------
 
+
 @app.get("/", include_in_schema=False)
 async def index() -> FileResponse:
     return FileResponse(INDEX_FILE)
@@ -90,6 +90,7 @@ async def stats() -> JSONResponse:
 # --------------------------------------------------
 # WebSocket Rate Limiting
 # --------------------------------------------------
+
 
 class ConnLimits:
     """Rate-limit state for one connection."""
@@ -119,26 +120,30 @@ async def _send_restriction(
     delivered: bool = False,
 ) -> None:
     msg_id = frame.get("id") if frame else None
-    await ws.send_json({
-        "type": "system",
-        "event": "restricted",
-        "text": _restriction_text(retry_after),
-        "retry_after": retry_after,
-        "id": msg_id if isinstance(msg_id, int) else None,
-        "delivered": delivered,
-    })
+    await ws.send_json(
+        {
+            "type": "system",
+            "event": "restricted",
+            "text": _restriction_text(retry_after),
+            "retry_after": retry_after,
+            "id": msg_id if isinstance(msg_id, int) else None,
+            "delivered": delivered,
+        }
+    )
 
 
 async def _send_temporary_failure(ws: WebSocket, frame: dict | None = None) -> None:
     """Fail closed without exposing database implementation details."""
 
     msg_id = frame.get("id") if frame else None
-    await ws.send_json({
-        "type": "system",
-        "event": "temporary_unavailable",
-        "text": "Chat is temporarily unavailable. Please try again later.",
-        "id": msg_id if isinstance(msg_id, int) else None,
-    })
+    await ws.send_json(
+        {
+            "type": "system",
+            "event": "temporary_unavailable",
+            "text": "Chat is temporarily unavailable. Please try again later.",
+            "id": msg_id if isinstance(msg_id, int) else None,
+        }
+    )
 
 
 async def _restrict_other_connections(
@@ -170,13 +175,15 @@ async def reject_message(
 
     msg_id = frame.get("id")
 
-    await ws.send_json({
-        "type": "system",
-        "event": "rate_limited",
-        "text": "Slow down. That message was not delivered.",
-        "retry_after": round(wait, 1),
-        "id": msg_id if isinstance(msg_id, int) else None,
-    })
+    await ws.send_json(
+        {
+            "type": "system",
+            "event": "rate_limited",
+            "text": "Slow down. That message was not delivered.",
+            "retry_after": round(wait, 1),
+            "id": msg_id if isinstance(msg_id, int) else None,
+        }
+    )
 
     return None
 
@@ -184,6 +191,7 @@ async def reject_message(
 # --------------------------------------------------
 # WebSocket Message Handling
 # --------------------------------------------------
+
 
 async def handle_frame(
     ws: WebSocket,
@@ -210,20 +218,26 @@ async def handle_frame(
         kind = frame["type"]
 
     except (ValueError, KeyError, TypeError):
-        await ws.send_json({
-            "type": "system",
-            "event": "error",
-            "text": "Bad frame.",
-        })
+        await ws.send_json(
+            {
+                "type": "system",
+                "event": "error",
+                "text": "Bad frame.",
+            }
+        )
         return None
 
     if kind == "msg":
         text = frame.get("text", "")
         if not isinstance(text, str):
-            await ws.send_json({
-                "type": "system", "event": "error", "text": "Bad message.",
-                "id": frame.get("id") if isinstance(frame.get("id"), int) else None,
-            })
+            await ws.send_json(
+                {
+                    "type": "system",
+                    "event": "error",
+                    "text": "Bad message.",
+                    "id": frame.get("id") if isinstance(frame.get("id"), int) else None,
+                }
+            )
             return None
         message_id = frame.get("message_id")
         reply_to = frame.get("reply_to")
@@ -232,17 +246,16 @@ async def handle_frame(
             and (not isinstance(message_id, str) or not 1 <= len(message_id) <= 100)
         ) or (
             reply_to is not None
-            and (
-                not isinstance(reply_to, str)
-                or not matchmaker.has_message(ws, reply_to)
-            )
+            and (not isinstance(reply_to, str) or not matchmaker.has_message(ws, reply_to))
         ):
-            await ws.send_json({
-                "type": "system",
-                "event": "error",
-                "text": "That message could not be sent.",
-                "id": frame.get("id") if isinstance(frame.get("id"), int) else None,
-            })
+            await ws.send_json(
+                {
+                    "type": "system",
+                    "event": "error",
+                    "text": "That message could not be sent.",
+                    "id": frame.get("id") if isinstance(frame.get("id"), int) else None,
+                }
+            )
             return None
         command = text.strip()
 
@@ -290,12 +303,14 @@ async def handle_frame(
             if decision.blocked:
                 # Covers validation failures without exposing implementation
                 # details or accidentally delivering the rejected text.
-                await ws.send_json({
-                    "type": "system",
-                    "event": "error",
-                    "text": "That message could not be sent.",
-                    "id": frame.get("id") if isinstance(frame.get("id"), int) else None,
-                })
+                await ws.send_json(
+                    {
+                        "type": "system",
+                        "event": "error",
+                        "text": "That message could not be sent.",
+                        "id": frame.get("id") if isinstance(frame.get("id"), int) else None,
+                    }
+                )
 
     elif kind == "typing":
         await matchmaker.typing(ws)
@@ -310,11 +325,13 @@ async def handle_frame(
             or not isinstance(active, bool)
             or not await matchmaker.react(ws, message_id, emoji, active)
         ):
-            await ws.send_json({
-                "type": "system",
-                "event": "error",
-                "text": "That reaction could not be sent.",
-            })
+            await ws.send_json(
+                {
+                    "type": "system",
+                    "event": "error",
+                    "text": "That reaction could not be sent.",
+                }
+            )
 
     elif kind == "next":
         await matchmaker.next_partner(ws)
@@ -335,23 +352,30 @@ async def _send_moderation_warning(
     """Use the established public WebSocket response without leaking rule data."""
 
     msg_id = frame.get("id")
-    await ws.send_json({
-        "type": "system",
-        "event": "moderation_warning",
-        "text": (
-            "Please keep messages respectful. "
-            + ("This message was delivered. " if delivered else "This message was not delivered. ")
-            + "Further violations may temporarily block you from chatting."
-        ),
-        "id": msg_id if isinstance(msg_id, int) else None,
-        "violations": decision.violation_count,
-        "delivered": delivered,
-    })
+    await ws.send_json(
+        {
+            "type": "system",
+            "event": "moderation_warning",
+            "text": (
+                "Please keep messages respectful. "
+                + (
+                    "This message was delivered. "
+                    if delivered
+                    else "This message was not delivered. "
+                )
+                + "Further violations may temporarily block you from chatting."
+            ),
+            "id": msg_id if isinstance(msg_id, int) else None,
+            "violations": decision.violation_count,
+            "delivered": delivered,
+        }
+    )
 
 
 # --------------------------------------------------
 # WebSocket Endpoint
 # --------------------------------------------------
+
 
 @app.websocket("/ws")
 async def ws_endpoint(ws: WebSocket) -> None:
@@ -359,11 +383,13 @@ async def ws_endpoint(ws: WebSocket) -> None:
     await ws.accept()
     client = ws.client
     if client is None:
-        await ws.send_json({
-            "type": "system",
-            "event": "error",
-            "text": "Could not identify your connection address.",
-        })
+        await ws.send_json(
+            {
+                "type": "system",
+                "event": "error",
+                "text": "Could not identify your connection address.",
+            }
+        )
         await ws.close(code=1011)
         return
 
@@ -376,11 +402,13 @@ async def ws_endpoint(ws: WebSocket) -> None:
     except ValueError:
         # Invalid direct or trusted-forwarded addresses are not assigned an
         # arbitrary identity bucket.
-        await ws.send_json({
-            "type": "system",
-            "event": "error",
-            "text": "Could not identify your connection address.",
-        })
+        await ws.send_json(
+            {
+                "type": "system",
+                "event": "error",
+                "text": "Could not identify your connection address.",
+            }
+        )
         await ws.close(code=CLOSE_POLICY)
         return
 
@@ -403,7 +431,6 @@ async def ws_endpoint(ws: WebSocket) -> None:
     try:
         await matchmaker.connect(ws)
         while True:
-
             raw = await ws.receive_text()
 
             code = await handle_frame(

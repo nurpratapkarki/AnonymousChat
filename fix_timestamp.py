@@ -1,6 +1,5 @@
-from pathlib import Path
 import sys
-
+from pathlib import Path
 
 CSS = Path("app/static/css/messages.css")
 JS = Path("app/static/js/messages.js")

@@ -4,6 +4,7 @@ The module deliberately keeps SQLite access synchronous and short-lived. FastAPI
 handlers call it for small indexed transactions only; operational database
 connections close when their transaction completes.
 """
+
 from __future__ import annotations
 
 import hashlib
@@ -20,12 +21,17 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-
 # Kept importable for existing deployments. Prefer ModerationConfig for new code.
 ENGLISH_WARNING_TERMS = ("crap", "damn", "fuck", "fucking", "shit")
 ENGLISH_BLOCKED_TERMS = (
-    "asshole", "bastard", "bitch", "bullshit", "fuck you", "go die",
-    "kill yourself", "motherfucker",
+    "asshole",
+    "bastard",
+    "bitch",
+    "bullshit",
+    "fuck you",
+    "go die",
+    "kill yourself",
+    "motherfucker",
 )
 NEPALI_WARNING_TERMS: tuple[str, ...] = ()
 NEPALI_BLOCKED_TERMS: tuple[str, ...] = ()
@@ -61,7 +67,9 @@ class ModerationConfig:
     violation_window: float = 30 * 24 * 60 * 60
     # (minimum violations in the rolling window, ban duration)
     ban_escalation: tuple[tuple[int, float], ...] = (
-        (2, 10 * 60), (3, 10 * 60 * 60), (4, 14 * 24 * 60 * 60),
+        (2, 10 * 60),
+        (3, 10 * 60 * 60),
+        (4, 14 * 24 * 60 * 60),
     )
     extended_ban_duration: float | None = 14 * 24 * 60 * 60
     suspicious_score_threshold: float = 6.0
@@ -94,16 +102,21 @@ class ModerationConfig:
 
         default = cls()
         proxies = tuple(
-            value.strip() for value in environ.get("ONLINEWSTRANGERS_TRUSTED_PROXIES", "").split(",")
+            value.strip()
+            for value in environ.get("ONLINEWSTRANGERS_TRUSTED_PROXIES", "").split(",")
             if value.strip()
         )
         return cls(
             warning_terms=terms("ONLINEWSTRANGERS_WARNING_TERMS", default.warning_terms),
             blocked_terms=terms("ONLINEWSTRANGERS_BLOCKED_TERMS", default.blocked_terms),
-            max_message_length=number("ONLINEWSTRANGERS_MAX_MESSAGE_LENGTH", default.max_message_length),
+            max_message_length=number(
+                "ONLINEWSTRANGERS_MAX_MESSAGE_LENGTH", default.max_message_length
+            ),
             max_filter_input=number("ONLINEWSTRANGERS_MAX_FILTER_INPUT", default.max_filter_input),
             message_burst_limit=number("ONLINEWSTRANGERS_BURST_LIMIT", default.message_burst_limit),
-            messages_per_minute=number("ONLINEWSTRANGERS_MESSAGES_PER_MINUTE", default.messages_per_minute),
+            messages_per_minute=number(
+                "ONLINEWSTRANGERS_MESSAGES_PER_MINUTE", default.messages_per_minute
+            ),
             duplicate_limit=number("ONLINEWSTRANGERS_DUPLICATE_LIMIT", default.duplicate_limit),
             connection_limit=number("ONLINEWSTRANGERS_CONNECTION_LIMIT", default.connection_limit),
             trusted_proxy_networks=proxies,
@@ -156,22 +169,61 @@ class ViolationResult:
     review_required: bool
 
 
-_HOMOGLYPHS = str.maketrans({
-    # Deliberately small, common Greek/Cyrillic confusables. Ordinary non-Latin
-    # writing is not broadly rewritten or marked suspicious.
-    "а": "a", "А": "a", "α": "a", "Α": "a",
-    "е": "e", "Е": "e", "ε": "e", "Ε": "e",
-    "о": "o", "О": "o", "ο": "o", "Ο": "o",
-    "р": "p", "Р": "p", "ρ": "p", "Ρ": "p",
-    "с": "c", "С": "c", "ϲ": "c",
-    "х": "x", "Х": "x", "χ": "x", "Χ": "x",
-    "у": "y", "У": "y", "γ": "y",
-    "і": "i", "І": "i", "ι": "i", "Ι": "i",
-    "ј": "j", "Ј": "j", "ѕ": "s", "Ѕ": "s",
-    "Ь": "b", "Β": "b", "һ": "h", "Н": "h", "η": "h",
-    "к": "k", "Κ": "k", "м": "m", "М": "m", "μ": "m",
-    "т": "t", "Т": "t", "τ": "t", "в": "b", "В": "b",
-})
+_HOMOGLYPHS = str.maketrans(
+    {
+        # Deliberately small, common Greek/Cyrillic confusables. Ordinary non-Latin
+        # writing is not broadly rewritten or marked suspicious.
+        "а": "a",
+        "А": "a",
+        "α": "a",
+        "Α": "a",
+        "е": "e",
+        "Е": "e",
+        "ε": "e",
+        "Ε": "e",
+        "о": "o",
+        "О": "o",
+        "ο": "o",
+        "Ο": "o",
+        "р": "p",
+        "Р": "p",
+        "ρ": "p",
+        "Ρ": "p",
+        "с": "c",
+        "С": "c",
+        "ϲ": "c",
+        "х": "x",
+        "Х": "x",
+        "χ": "x",
+        "Χ": "x",
+        "у": "y",
+        "У": "y",
+        "γ": "y",
+        "і": "i",
+        "І": "i",
+        "ι": "i",
+        "Ι": "i",
+        "ј": "j",
+        "Ј": "j",
+        "ѕ": "s",
+        "Ѕ": "s",
+        "Ь": "b",
+        "Β": "b",
+        "һ": "h",
+        "Н": "h",
+        "η": "h",
+        "к": "k",
+        "Κ": "k",
+        "м": "m",
+        "М": "m",
+        "μ": "m",
+        "т": "t",
+        "Т": "t",
+        "τ": "t",
+        "в": "b",
+        "В": "b",
+    }
+)
 _REPEATED_ASCII = re.compile(r"([a-z])\1{3,}")
 
 
@@ -258,10 +310,7 @@ def _rule_pattern(term: str) -> re.Pattern[str] | None:
         return None
     token_patterns: list[str] = []
     for token in tokens:
-        chars = [
-            re.escape(ch) + ("+" if "a" <= ch <= "z" else "")
-            for ch in token
-        ]
+        chars = [re.escape(ch) + ("+" if "a" <= ch <= "z" else "") for ch in token]
         # Allows f.u.c.k and f u c k without ignoring word boundaries.
         token_patterns.append(r"(?:[\W_]*?)".join(chars))
     # Phrases require a separator between words so concatenated unrelated words
@@ -282,9 +331,8 @@ class MessageFilter:
         for rule in rules:
             for match in rule.finditer(text):
                 start, end = match.span()
-                if (
-                    (start == 0 or not _is_word_character(text[start - 1]))
-                    and (end == len(text) or not _is_word_character(text[end]))
+                if (start == 0 or not _is_word_character(text[start - 1])) and (
+                    end == len(text) or not _is_word_character(text[end])
                 ):
                     return True
         return False
@@ -420,7 +468,9 @@ class ModerationStore:
                 occurred_at REAL NOT NULL)""")
             columns = {row["name"] for row in db.execute("PRAGMA table_info(message_events)")}
             if "event_type" not in columns:
-                db.execute("ALTER TABLE message_events ADD COLUMN event_type TEXT NOT NULL DEFAULT 'accepted'")
+                db.execute(
+                    "ALTER TABLE message_events ADD COLUMN event_type TEXT NOT NULL DEFAULT 'accepted'"
+                )
             if "fingerprint" not in columns:
                 db.execute("ALTER TABLE message_events ADD COLUMN fingerprint TEXT")
             # Do not use executescript here: sqlite3 implicitly commits
@@ -480,7 +530,16 @@ class ModerationStore:
             """INSERT INTO moderation_audit_events
             (event_id, ip, event_type, reason, occurred_at, duration, source, metadata_json)
             VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
-            (str(uuid.uuid4()), ip, event_type, reason, now, duration, source, self._metadata(metadata)),
+            (
+                str(uuid.uuid4()),
+                ip,
+                event_type,
+                reason,
+                now,
+                duration,
+                source,
+                self._metadata(metadata),
+            ),
         )
 
     def _expire_bans(self, db: sqlite3.Connection, ip: str, now: float) -> None:
@@ -491,7 +550,9 @@ class ModerationStore:
             (ip, now),
         ).fetchall()
         for row in rows:
-            db.execute("UPDATE moderation_bans SET expired_logged_at = ? WHERE id = ?", (now, row["id"]))
+            db.execute(
+                "UPDATE moderation_bans SET expired_logged_at = ? WHERE id = ?", (now, row["id"])
+            )
             self._audit(
                 db,
                 ip,
@@ -528,7 +589,9 @@ class ModerationStore:
             return self._active_ban_until(db, ip, now)
 
     def _cooldown_until(self, db: sqlite3.Connection, ip: str, now: float) -> float | None:
-        row = db.execute("SELECT cooldown_until FROM ip_moderation_state WHERE ip = ?", (ip,)).fetchone()
+        row = db.execute(
+            "SELECT cooldown_until FROM ip_moderation_state WHERE ip = ?", (ip,)
+        ).fetchone()
         if row and row["cooldown_until"] is not None and float(row["cooldown_until"]) > now:
             return float(row["cooldown_until"])
         return None
@@ -549,7 +612,9 @@ class ModerationStore:
         reason: str,
         now: float,
     ) -> tuple[float, bool]:
-        row = db.execute("SELECT score, updated_at FROM suspicion_scores WHERE ip = ?", (ip,)).fetchone()
+        row = db.execute(
+            "SELECT score, updated_at FROM suspicion_scores WHERE ip = ?", (ip,)
+        ).fetchone()
         if row is None:
             previous = 0.0
         else:
@@ -656,9 +721,13 @@ class ModerationStore:
         with self._write() as db:
             cooldown = self._cooldown_until(db, ip, now)
             if cooldown is not None:
-                self._record_rejection(db, "message_events", ip, "cooldown_rejected", now, fingerprint)
+                self._record_rejection(
+                    db, "message_events", ip, "cooldown_rejected", now, fingerprint
+                )
                 remaining = max(0.0, cooldown - now)
-                self._audit(db, ip, "rate_limit_rejection", "cooldown_active", now, duration=remaining)
+                self._audit(
+                    db, ip, "rate_limit_rejection", "cooldown_active", now, duration=remaining
+                )
                 return RateLimitResult(False, remaining, "cooldown", True)
             earliest = now - max(self.config.minute_window, self.config.duplicate_window)
             hits = db.execute(
@@ -666,7 +735,11 @@ class ModerationStore:
                 AND occurred_at > ? ORDER BY occurred_at""",
                 (ip, earliest),
             ).fetchall()
-            burst = [row for row in hits if float(row["occurred_at"]) > now - self.config.message_burst_window]
+            burst = [
+                row
+                for row in hits
+                if float(row["occurred_at"]) > now - self.config.message_burst_window
+            ]
             duplicate = db.execute(
                 """SELECT occurred_at FROM message_events WHERE ip = ? AND event_type = 'accepted'
                 AND fingerprint = ? AND occurred_at > ? ORDER BY occurred_at""",
@@ -675,25 +748,40 @@ class ModerationStore:
             wait, reason = 0.0, None
             if len(burst) >= self.config.message_burst_limit:
                 wait, reason = (
-                    self._retry_after(burst, self.config.message_burst_limit, self.config.message_burst_window, now),
+                    self._retry_after(
+                        burst,
+                        self.config.message_burst_limit,
+                        self.config.message_burst_window,
+                        now,
+                    ),
                     "burst",
                 )
             if len(hits) >= self.config.messages_per_minute:
-                candidate = self._retry_after(hits, self.config.messages_per_minute, self.config.minute_window, now)
+                candidate = self._retry_after(
+                    hits, self.config.messages_per_minute, self.config.minute_window, now
+                )
                 if candidate >= wait:
                     wait, reason = candidate, "per_minute"
             if len(duplicate) >= self.config.duplicate_limit:
-                candidate = self._retry_after(duplicate, self.config.duplicate_limit, self.config.duplicate_window, now)
+                candidate = self._retry_after(
+                    duplicate, self.config.duplicate_limit, self.config.duplicate_window, now
+                )
                 if candidate >= wait:
                     wait, reason = candidate, "duplicate"
             if wait > 0:
                 event_type = "duplicate_rejected" if reason == "duplicate" else "rate_rejected"
-                cooldown_until = self._record_rejection(db, "message_events", ip, event_type, now, fingerprint)
-                retry = max(wait, max(0.0, (cooldown_until - now)) if cooldown_until is not None else 0.0)
+                cooldown_until = self._record_rejection(
+                    db, "message_events", ip, event_type, now, fingerprint
+                )
+                retry = max(
+                    wait, max(0.0, (cooldown_until - now)) if cooldown_until is not None else 0.0
+                )
                 self._audit(
                     db,
                     ip,
-                    "duplicate_message_rejection" if reason == "duplicate" else "rate_limit_rejection",
+                    "duplicate_message_rejection"
+                    if reason == "duplicate"
+                    else "rate_limit_rejection",
                     reason or "rate_limit",
                     now,
                     duration=retry,
@@ -720,12 +808,23 @@ class ModerationStore:
                 AND occurred_at > ? ORDER BY occurred_at""",
                 (ip, now - self.config.minute_window),
             ).fetchall()
-            burst = [row for row in hits if float(row["occurred_at"]) > now - self.config.message_burst_window]
+            burst = [
+                row
+                for row in hits
+                if float(row["occurred_at"]) > now - self.config.message_burst_window
+            ]
             wait = 0.0
             if len(burst) >= self.config.message_burst_limit:
-                wait = self._retry_after(burst, self.config.message_burst_limit, self.config.message_burst_window, now)
+                wait = self._retry_after(
+                    burst, self.config.message_burst_limit, self.config.message_burst_window, now
+                )
             if len(hits) >= self.config.messages_per_minute:
-                wait = max(wait, self._retry_after(hits, self.config.messages_per_minute, self.config.minute_window, now))
+                wait = max(
+                    wait,
+                    self._retry_after(
+                        hits, self.config.messages_per_minute, self.config.minute_window, now
+                    ),
+                )
             if wait:
                 self._record_rejection(db, "message_events", ip, "rate_rejected", now)
                 return wait
@@ -761,9 +860,15 @@ class ModerationStore:
                 (ip, now - self.config.connection_window),
             ).fetchall()
             if len(hits) >= self.config.connection_limit:
-                wait = self._retry_after(hits, self.config.connection_limit, self.config.connection_window, now)
-                cooldown_until = self._record_rejection(db, "connection_events", ip, "rate_rejected", now)
-                retry = max(wait, max(0.0, (cooldown_until - now)) if cooldown_until is not None else 0.0)
+                wait = self._retry_after(
+                    hits, self.config.connection_limit, self.config.connection_window, now
+                )
+                cooldown_until = self._record_rejection(
+                    db, "connection_events", ip, "rate_rejected", now
+                )
+                retry = max(
+                    wait, max(0.0, (cooldown_until - now)) if cooldown_until is not None else 0.0
+                )
                 self._audit(db, ip, "rate_limit_rejection", "connection_limit", now, duration=retry)
                 return RateLimitResult(False, retry, "connection", cooldown_until is not None)
             db.execute(
@@ -792,16 +897,25 @@ class ModerationStore:
         reason: str,
         source: str,
     ) -> float | None:
-        active, candidate = self._active_ban_until(db, ip, now), (None if duration is None else now + duration)
+        active, candidate = (
+            self._active_ban_until(db, ip, now),
+            (None if duration is None else now + duration),
+        )
         # Never silently shorten an active longer or permanent ban.
-        if active == float("inf") or (candidate is not None and active is not None and active >= candidate):
+        if active == float("inf") or (
+            candidate is not None and active is not None and active >= candidate
+        ):
             return active
         db.execute(
             """INSERT INTO moderation_bans (ip, starts_at, ends_at, reason, source, created_at)
             VALUES (?, ?, ?, ?, ?, ?)""",
             (ip, now, candidate, reason, source, now),
         )
-        event_type = "permanent_ban" if candidate is None else ("manual_ban" if source == "manual" else "temporary_ban")
+        event_type = (
+            "permanent_ban"
+            if candidate is None
+            else ("manual_ban" if source == "manual" else "temporary_ban")
+        )
         self._audit(db, ip, event_type, reason, now, duration=duration, source=source)
         return float("inf") if candidate is None else candidate
 
@@ -852,7 +966,11 @@ class ModerationStore:
                 now,
             )
             duration = self._ban_duration(count)
-            banned_until = self._apply_ban(db, ip, now, duration, reason, "automatic") if duration is not None else None
+            banned_until = (
+                self._apply_ban(db, ip, now, duration, reason, "automatic")
+                if duration is not None
+                else None
+            )
             self._maybe_cleanup(db, now)
             manual_review = bool(self.config.ban_escalation) and (
                 count > max(minimum for minimum, _ in self.config.ban_escalation)
@@ -982,7 +1100,11 @@ class ModerationEngine:
             review = self.store.record_suspicion(ip, filtered)
         if filtered.blocked:
             violation = self.store.record_violation_detail(ip, "blocked_term", _fingerprint(text))
-            retry = 0.0 if violation.banned_until is None else max(1.0, violation.banned_until - self.store.clock())
+            retry = (
+                0.0
+                if violation.banned_until is None
+                else max(1.0, violation.banned_until - self.store.clock())
+            )
             return ModerationDecision(
                 False,
                 warning=violation.banned_until is None,
@@ -1011,9 +1133,9 @@ class ModerationEngine:
                 warning=True,
                 banned=violation.banned_until is not None,
                 reason="warning_term",
-                retry_after=0.0 if violation.banned_until is None else max(
-                    1.0, violation.banned_until - self.store.clock()
-                ),
+                retry_after=0.0
+                if violation.banned_until is None
+                else max(1.0, violation.banned_until - self.store.clock()),
                 violation_count=violation.count,
                 review_required=review or violation.review_required,
             )

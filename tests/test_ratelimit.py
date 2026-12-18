@@ -54,8 +54,8 @@ def test_every_rule_must_pass():
         clock.now = t
         assert lim.check() == 0.0
     clock.now = 0.3
-    assert lim.check() > 0          # burst rule
+    assert lim.check() > 0  # burst rule
     clock.now = 2.0
-    assert lim.check() == 0.0       # 4th in the minute, allowed
+    assert lim.check() == 0.0  # 4th in the minute, allowed
     clock.now = 3.0
-    assert lim.check() > 0          # sustained rule (4 already in 60s)
+    assert lim.check() > 0  # sustained rule (4 already in 60s)

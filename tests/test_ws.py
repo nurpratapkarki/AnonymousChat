@@ -61,15 +61,19 @@ def test_replies_and_reactions_relay_within_the_chat(client, stack):
     a, b = pair(client, stack)
     a.send_json({"type": "msg", "text": "original", "message_id": "a-1"})
     assert b.receive_json() == {
-        "type": "msg", "text": "original", "message_id": "a-1",
+        "type": "msg",
+        "text": "original",
+        "message_id": "a-1",
     }
 
-    b.send_json({
-        "type": "msg",
-        "text": "a reply",
-        "message_id": "b-1",
-        "reply_to": "a-1",
-    })
+    b.send_json(
+        {
+            "type": "msg",
+            "text": "a reply",
+            "message_id": "b-1",
+            "reply_to": "a-1",
+        }
+    )
     assert a.receive_json() == {
         "type": "msg",
         "text": "a reply",
@@ -77,12 +81,14 @@ def test_replies_and_reactions_relay_within_the_chat(client, stack):
         "reply_to": "a-1",
     }
 
-    b.send_json({
-        "type": "reaction",
-        "message_id": "a-1",
-        "emoji": "❤️",
-        "active": True,
-    })
+    b.send_json(
+        {
+            "type": "reaction",
+            "message_id": "a-1",
+            "emoji": "❤️",
+            "active": True,
+        }
+    )
     assert b.receive_json() == {
         "type": "reaction",
         "message_id": "a-1",
@@ -104,13 +110,15 @@ def test_replies_cannot_target_another_chat_message_id(client, stack):
     a.send_json({"type": "msg", "text": "hello", "message_id": "a-1"})
     b.receive_json()
 
-    b.send_json({
-        "type": "msg",
-        "text": "invalid reply",
-        "message_id": "b-1",
-        "reply_to": "not-in-this-chat",
-        "id": 8,
-    })
+    b.send_json(
+        {
+            "type": "msg",
+            "text": "invalid reply",
+            "message_id": "b-1",
+            "reply_to": "not-in-this-chat",
+            "id": 8,
+        }
+    )
     response = b.receive_json()
     assert response["event"] == "error"
     assert response["id"] == 8
@@ -275,7 +283,7 @@ def test_typed_commands_are_not_counted_as_messages(client, stack):
     a, b = pair(client, stack)
     for i in range(5):
         a.send_json({"type": "msg", "text": f"m{i}"})
-    a.send_json({"type": "msg", "text": "/next"})   # budget is used up, command still works
+    a.send_json({"type": "msg", "text": "/next"})  # budget is used up, command still works
     assert a.receive_json()["event"] == "waiting"
     for _ in range(5):
         assert b.receive_json()["type"] == "msg"
@@ -290,8 +298,11 @@ def test_stats_endpoint_reports_live_numbers(client, stack):
     assert r.status_code == 200
     assert r.headers["cache-control"] == "no-store"
     assert r.json() == {
-        "online": 2, "chatting": 2, "waiting": 0,
-        "messages_total": 1, "messages_per_minute": 1,
+        "online": 2,
+        "chatting": 2,
+        "waiting": 0,
+        "messages_total": 1,
+        "messages_per_minute": 1,
     }
 
 

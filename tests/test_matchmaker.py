@@ -190,10 +190,10 @@ def test_undelivered_messages_are_not_counted():
     async def scenario():
         mm, a, b = Matchmaker(), FakeSocket(), FakeSocket()
         await mm.connect(a)
-        await mm.relay(a, "into the void")       # no partner
+        await mm.relay(a, "into the void")  # no partner
         await mm.connect(b)
         b.dead = True
-        await mm.relay(a, "to a dead socket")    # delivery fails
+        await mm.relay(a, "to a dead socket")  # delivery fails
         assert mm.stats()["messages_total"] == 0
 
     run(scenario())
