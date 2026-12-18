@@ -1,4 +1,202 @@
 /* =========================================================
+   RESPONSIVE BREAKPOINTS
+   ========================================================= */
+
+/* Tablets */
+@media (min-width: 600px) and (max-width: 859px) {
+  .shell {
+    width: 100%;
+    max-width: 100%;
+    height: var(--app-height, 100dvh);
+    margin: 0;
+    border: none;
+    border-radius: 0;
+    box-shadow: none;
+  }
+  .chat-header { padding: 14px 20px; }
+  #log { padding: 20px; }
+  .bubble { max-width: 74%; }
+  .message-row { max-width: 74%; }
+  form { padding: 12px 18px 8px; }
+}
+
+/* Mobile */
+@media (max-width: 599px) {
+  .landing-header {
+    padding: 12px 16px;
+  }
+  .nav-link {
+    display: none;
+  }
+  .hero {
+    padding: 24px 16px;
+    gap: 24px;
+  }
+  .hero-actions {
+    flex-direction: column;
+  }
+  .cta-btn, .cta-secondary {
+    width: 100%;
+  }
+  .features {
+    padding: 28px 16px 36px;
+  }
+  .landing-footer {
+    padding: 14px 16px;
+  }
+
+  .shell {
+    position: fixed;
+    top: var(--app-top, 0px);
+    left: 0;
+    width: 100%;
+    max-width: 100%;
+    height: var(--app-height, 100dvh);
+    margin: 0;
+    border: none;
+    border-radius: 0;
+    box-shadow: none;
+    padding-top: env(safe-area-inset-top, 0px);
+  }
+
+  .ticker .live { padding: 10px 12px; gap: 6px; font-size: 10px; }
+  .ticker .stat { padding: 10px 12px; font-size: 11px; }
+
+  .chat-header { padding: 12px 14px; gap: 8px; }
+  .brand-mark { width: 30px; height: 30px; }
+  .chat-header .brand p { display: none; }
+
+  .btn { min-height: 42px; padding: 9px 13px; border-radius: 9px; }
+  .btn.quiet { padding: 7px 11px; min-height: 38px; }
+
+  .statusbar { padding: 9px 14px; font-size: 13px; gap: 8px; }
+
+  #log {
+    padding: 14px 12px;
+    gap: 8px;
+    scroll-padding-bottom: 12px;
+  }
+  .bubble { max-width: 86%; padding: 9px 12px 8px; font-size: 15px; border-radius: 13px; }
+  .message-row { max-width: 86%; }
+  .message-row .bubble { max-width: 100%; }
+  .message-actions { opacity: 1; }
+  .replying { padding: 7px 10px; }
+  .bubble::after { font-size: 10px; margin-top: 8px; }
+  .notice { font-size: 11.5px; margin: 9px 0 5px; }
+  .waiting-card { padding: 20px 14px; }
+  .waiting-card h2 { font-size: 19px; }
+  .exit-card { padding: 24px 18px; }
+
+
+  /* Compact mobile composer */
+  form {
+    gap: 5px;
+    padding: 5px 8px 3px;
+    padding-bottom: max(3px, env(safe-area-inset-bottom));
+  }
+
+  #input {
+    width: 0;
+    min-width: 0;
+    flex: 1;
+    height: 38px;
+    min-height: 38px;
+    padding: 7px 10px;
+    font-size: 16px;
+    border-radius: 8px;
+  }
+
+  form .btn {
+    flex: none;
+    height: 38px;
+    min-height: 38px;
+    padding: 6px 10px;
+    font-size: 13px;
+    border-radius: 8px;
+  }
+
+  #next { min-width: 48px; }
+  #send { min-width: 50px; }
+
+  .fine {
+    padding: 2px 8px max(4px, env(safe-area-inset-bottom));
+    font-size: 10px;
+  }
+
+}
+
+/* Extra small phones */
+
+@media (max-width: 375px) {
+  .chat-header { padding: 10px 12px; }
+  #log { padding: 12px 10px; }
+  .bubble { max-width: 90%; font-size: 14px; padding: 8px 10px; }
+  .message-row { max-width: 90%; }
+
+  form {
+    gap: 4px;
+    padding-left: 6px;
+    padding-right: 6px;
+  }
+
+  form .btn {
+    padding: 6px 8px;
+    font-size: 12px;
+  }
+
+  #next { min-width: 44px; }
+  #send { min-width: 46px; }
+  #input { padding-left: 8px; padding-right: 8px; }
+  .ticker .stat { padding-left: 9px; padding-right: 9px; }
+}
+
+/* Landscape phones */
+@media (max-height: 500px) and (orientation: landscape) {
+  .shell { height: var(--app-height, 100dvh); }
+  .chat-header { padding: 6px 14px; }
+  .statusbar { padding: 6px 14px; }
+  .ticker .live, .ticker .stat { padding-top: 7px; padding-bottom: 7px; }
+  #log { padding: 8px 14px; gap: 5px; }
+  .bubble { padding: 6px 10px; font-size: 14px; }
+  form { padding: 6px 10px; }
+  #input, form .btn { height: 30px; min-height: 30px; }
+  .fine { padding-bottom: max(5px, env(safe-area-inset-bottom)); }
+  .exit-card { padding: 16px; }
+  .exit-icon { width: 42px; height: 42px; margin-bottom: 10px; }
+}
+
+/* Coarse pointers (touch targets >= 44px) */
+@media (pointer: coarse) {
+  .btn, #input {
+    min-height: 40px;
+  }
+}
+
+/* Touch devices without hover */
+@media (hover: none) {
+  .message-actions { opacity: 1; }
+
+  .btn:hover:not(:disabled) {
+    background: var(--bg);
+    color: var(--fg);
+  }
+  .btn.solid:hover:not(:disabled) {
+    background: var(--fg);
+    color: var(--bg);
+  }
+}
+
+/* Reduced motion */
+@media (prefers-reduced-motion: reduce) {
+  :where(*, *::before, *::after) {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+  #log { scroll-behavior: auto; }
+}
+
+/* =========================================================
    MESSAGE BUBBLES, TOOLS AND REACTIONS
    ========================================================= */
 .replying[hidden] { display: none; }
@@ -130,7 +328,10 @@
 }
 .reaction-chip.selected { border-color: var(--fg); }
 
-
+@media (hover: none), (pointer: coarse) {
+  .msg-tools { display: none; }
+  .message-row .bubble { user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+}
 
 /* Timestamps only after a 10 minute gap */
 .message-row::after { display: none; }
@@ -147,105 +348,3 @@
 .message-row .message-text { display: inline; }
 .message-row.failed::after,
 .time-separator { display: none; }
-/* =========================================================
-   REPLY BUBBLES (Messenger style)
-   Keep these after the older .reply-quote rule so they win in the cascade.
-   ========================================================= */
-
-/* Wrapper that holds the small label and the quoted bubble.
-   It sits above the real message and follows the same side
-   (right for you, left for the stranger). */
-.reply-ref {
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-  max-width: 100%;
-}
-.message-row.mine .reply-ref { align-items: flex-end; }
-.message-row.theirs .reply-ref { align-items: flex-start; }
-
-/* "You replied to yourself" line with the little arrow */
-.reply-label {
-  display: flex;
-  align-items: center;
-  gap: 5px;
-  margin: 0 4px 4px;
-  font: 400 12px/1.3 var(--sans);
-  color: color-mix(in srgb, var(--fg) 62%, var(--bg));
-  white-space: nowrap;
-}
-.reply-label svg {
-  width: 13px;
-  height: 13px;
-  flex: none;
-  fill: currentColor;
-}
-
-/* The quoted message: a quieter bubble that tucks behind the reply */
-.reply-quote {
-  position: relative;
-  z-index: 0;
-  max-width: 100%;
-  padding: 8px 14px 19px;
-  border: 0;
-  border-radius: 18px;
-  background: color-mix(in srgb, var(--fg) 15%, var(--bg));
-  color: color-mix(in srgb, var(--fg) 68%, var(--bg));
-  font-size: 13.5px;
-  line-height: 1.35;
-  overflow-wrap: anywhere;
-}
-
-/* Long quotes stop after three lines */
-.reply-quote-text {
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 3;
-  line-clamp: 3;
-  overflow: hidden;
-}
-
-/* The real message slides up and covers the bottom of the quote */
-.message-row.has-reply {
-  margin-top: 10px;
-}
-.message-row.has-reply .bubble-wrap {
-  position: relative;
-  z-index: 1;
-  margin-top: -12px;
-}
-
-/* A thin gap in the page colour keeps the stranger's bubble
-   readable where it overlaps the quote */
-.message-row.theirs.has-reply .bubble {
-  box-shadow: 0 0 0 2px var(--bg);
-}
-
-/* Keep the emoji picker above neighbouring rows */
-.message-row.picker-open {
-  z-index: 7;
-}
-
-/* The label may never push the row wider than the screen */
-.reply-label span {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-/* The whole message (quote, bubble, reactions) moves together
-   when you swipe right to reply on a touch screen */
-.message-row {
-  transition: transform 0.15s ease;
-}
-
-/* ---------- Touch screens ---------- */
-
-
-/* ---------- Phones ---------- */
-
-
-/* ---------- Small phones ---------- */
-
-
-/* ---------- Phones turned sideways ---------- */
