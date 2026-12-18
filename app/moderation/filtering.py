@@ -5,7 +5,7 @@ import re
 import unicodedata
 from collections.abc import Sequence
 
-from .constants import ENGLISH_BLOCKED_TERMS, ENGLISH_WARNING_TERMS, NEPALI_BLOCKED_TERMS, NEPALI_WARNING_TERMS
+from .config import ENGLISH_BLOCKED_TERMS, ENGLISH_WARNING_TERMS, NEPALI_BLOCKED_TERMS, NEPALI_WARNING_TERMS
 from .models import FilterResult
 
 

@@ -7,12 +7,12 @@ connections close when their transaction completes.
 
 from __future__ import annotations
 
-from .config import ModerationConfig
-from .constants import (
+from .config import (
     BAN_DURATIONS,
     ENGLISH_BLOCKED_TERMS,
     ENGLISH_WARNING_TERMS,
     MESSAGE_RULES,
+    ModerationConfig,
     NEPALI_BLOCKED_TERMS,
     NEPALI_WARNING_TERMS,
 )
