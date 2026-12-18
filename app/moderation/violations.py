@@ -4,6 +4,7 @@ import sqlite3
 from typing import Callable
 
 from .config import ModerationConfig
+from .ip import device_key
 from .models import FilterResult, ViolationResult
 
 
@@ -70,8 +71,11 @@ class ViolationMixin:
         ip: str,
         reason: str = "content_policy",
         message_fingerprint: str | None = None,
+        device_id: str | None = None,
     ) -> ViolationResult:
         ip = self._canonical_ip(ip)
+        # The device key is already a hash, and _canonical_ip passes hashes through.
+        device = device_key(device_id) if device_id else None
         now = self.clock()
         with self._write() as db:
             if message_fingerprint is not None:
@@ -82,16 +86,23 @@ class ViolationMixin:
                     VALUES (?, 'content_rejected', ?, ?)""",
                     (ip, message_fingerprint, now),
                 )
-            db.execute(
-                """INSERT INTO moderation_violations (ip, event_type, reason, occurred_at)
-                VALUES (?, 'content_violation', ?, ?)""",
-                (ip, reason, now),
-            )
-            count = int(
-                db.execute(
-                    "SELECT COUNT(*) AS count FROM moderation_violations WHERE ip = ? AND occurred_at > ?",
-                    (ip, now - self.config.violation_window),
-                ).fetchone()["count"]
+            for identity in (ip, device):
+                if identity is not None:
+                    db.execute(
+                        """INSERT INTO moderation_violations (ip, event_type, reason, occurred_at)
+                        VALUES (?, 'content_violation', ?, ?)""",
+                        (identity, reason, now),
+                    )
+            count = max(
+                int(
+                    db.execute(
+                        "SELECT COUNT(*) AS count FROM moderation_violations "
+                        "WHERE ip = ? AND occurred_at > ?",
+                        (identity, now - self.config.violation_window),
+                    ).fetchone()["count"]
+                )
+                for identity in (ip, device)
+                if identity is not None
             )
             self._audit(
                 db,
@@ -108,11 +119,14 @@ class ViolationMixin:
                 now,
             )
             duration = self._ban_duration(count)
-            banned_until = (
-                self._apply_ban(db, ip, now, duration, reason, "automatic")
-                if duration is not None
-                else None
-            )
+            banned_until = None
+            if duration is not None:
+                results = [
+                    self._apply_ban(db, identity, now, duration, reason, "automatic")
+                    for identity in (ip, device)
+                    if identity is not None
+                ]
+                banned_until = max(results)
             self._maybe_cleanup(db, now)
             manual_review = bool(self.config.ban_escalation) and (
                 count > max(minimum for minimum, _ in self.config.ban_escalation)

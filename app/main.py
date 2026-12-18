@@ -3,6 +3,7 @@ import json
 import logging
 import math
 import os
+from collections.abc import AsyncGenerator
 from pathlib import Path
 
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
@@ -18,6 +19,7 @@ from app.moderation import (
     ModerationStore,
     resolve_client_ip,
 )
+from app.moderation.ip import validate_ban_secret
 from app.ratelimit import SlidingWindowLimiter
 
 # --------------------------------------------------
@@ -43,7 +45,13 @@ logger = logging.getLogger(__name__)
 # Application
 # --------------------------------------------------
 
-app = FastAPI()
+@contextlib.asynccontextmanager
+async def lifespan(_: FastAPI) -> AsyncGenerator[None, None]:
+    validate_ban_secret()
+    yield
+
+
+app = FastAPI(lifespan=lifespan)
 
 matchmaker = Matchmaker()
 moderation_config = ModerationConfig.from_environment(os.environ)
@@ -198,11 +206,12 @@ async def handle_frame(
     raw: str,
     limits: ConnLimits,
     ip: str,
+    device_id: str | None = None,
 ) -> int | None:
     """Process one client frame. Returns a close code when needed."""
 
     try:
-        existing_ban = _moderation_engine().check_ban(ip)
+        existing_ban = _moderation_engine().check_ban(ip, device_id)
     except ModerationStorageError:
         logger.exception("Moderation storage failed while checking an active ban")
         await _send_temporary_failure(ws)
@@ -267,7 +276,7 @@ async def handle_frame(
 
         elif command:
             try:
-                decision = _moderation_engine().evaluate_message(ip, text)
+                decision = _moderation_engine().evaluate_message(ip, text, device_id)
             except ModerationStorageError:
                 logger.exception("Moderation storage failed while evaluating a message")
                 await _send_temporary_failure(ws, frame)
@@ -412,8 +421,11 @@ async def ws_endpoint(ws: WebSocket) -> None:
         await ws.close(code=CLOSE_POLICY)
         return
 
+    # The browser sends its random device id as ?device=... when connecting.
+    device_id = ws.query_params.get("device")
+
     try:
-        connection_decision = _moderation_engine().check_connection(ip)
+        connection_decision = _moderation_engine().check_connection(ip, device_id)
     except ModerationStorageError:
         logger.exception("Moderation storage failed while accepting a connection")
         await _send_temporary_failure(ws)
@@ -438,6 +450,7 @@ async def ws_endpoint(ws: WebSocket) -> None:
                 raw,
                 limits,
                 ip,
+                device_id,
             )
 
             if code is not None:

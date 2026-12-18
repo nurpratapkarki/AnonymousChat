@@ -57,8 +57,13 @@ python -m pip install -e ".[dev]"
 Start the development server:
 
 ```bash
+export BAN_SECRET="$(python -c 'import secrets; print(secrets.token_hex(32))')"
 uvicorn app.main:app --reload
 ```
+
+Keep the same `BAN_SECRET` value when restarting the app; changing or losing it
+prevents the server from matching existing moderation records. Store it securely
+and never commit it to the repository.
 
 Open [http://127.0.0.1:8000](http://127.0.0.1:8000). Open the same address in a second browser window or device to test matching and chat. The server serves the interface from `app/static/` and automatically opens a WebSocket connection when the page loads.
 
@@ -126,6 +131,7 @@ variables provide common deployment overrides:
 
 | Variable | Purpose |
 | --- | --- |
+| `BAN_SECRET` | Required stable secret used to hash IP and device identifiers for moderation storage. |
 | `ONLINEWSTRANGERS_MODERATION_DB` | SQLite database path (default `onlinewstrangers.sqlite3`). |
 | `ONLINEWSTRANGERS_WARNING_TERMS` / `ONLINEWSTRANGERS_BLOCKED_TERMS` | Comma-separated term lists that replace the defaults. |
 | `ONLINEWSTRANGERS_MAX_MESSAGE_LENGTH` / `ONLINEWSTRANGERS_MAX_FILTER_INPUT` | Transport and filter input caps. |
@@ -275,6 +281,7 @@ pyproject.toml               Package metadata and development dependencies
 - Serve the app over HTTPS behind a reverse proxy so the browser uses `wss://`. Make sure the proxy forwards WebSocket upgrades and does not close idle connections too quickly.
 - Set `ONLINEWSTRANGERS_TRUSTED_PROXIES` to your proxy's address so bans apply to real visitors and not to the proxy itself.
 - Run a single worker, and keep the SQLite file in a location only the application can read and write.
+- Set a persistent, high-entropy `BAN_SECRET` in the deployment environment; do not rotate or lose it while retaining the moderation database.
 - Keep secrets and private term lists in environment variables, not in the repository.
 - Publish a short terms page and privacy notice that say what is logged and for how long, add an adults-only notice, and consider a report button. Rules differ between countries, so get proper legal advice before running a public service at scale.
 

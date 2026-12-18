@@ -17,9 +17,26 @@ import { state } from './state.js';
 
 const BASE_TITLE = 'OnlineWStrangers';
 
+function getDeviceId() {
+  let id = null;
+  try { id = localStorage.getItem('device_id'); } catch {}
+  if (!id) {
+    const m = document.cookie.match(/(?:^|; )device_id=([A-Za-z0-9_-]+)/);
+    if (m) id = m[1];
+  }
+  if (!id) {
+    // getRandomValues also works on plain http; randomUUID does not.
+    const bytes = crypto.getRandomValues(new Uint8Array(24));
+    id = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+  }
+  try { localStorage.setItem('device_id', id); } catch {}
+  document.cookie = `device_id=${id}; max-age=31536000; path=/; SameSite=Lax`;
+  return id;
+}
+
 function wsUrl() {
   return (location.protocol === 'https:' ? 'wss://' : 'ws://') +
-    location.host + '/ws';
+    location.host + '/ws?device=' + encodeURIComponent(getDeviceId());
 }
 
 function handleSystem(f) {

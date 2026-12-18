@@ -1,7 +1,12 @@
 from __future__ import annotations
 
+import hashlib
+import hmac
 import ipaddress
+import os
 from collections.abc import Mapping, Sequence
+
+Network = ipaddress.IPv4Network | ipaddress.IPv6Network
 
 
 def canonicalize_ip(value: str) -> str:
@@ -16,8 +21,8 @@ def canonicalize_ip(value: str) -> str:
     return str(address)
 
 
-def _trusted_networks(values: Sequence[str]) -> tuple[ipaddress._BaseNetwork, ...]:
-    networks: list[ipaddress._BaseNetwork] = []
+def _trusted_networks(values: Sequence[str]) -> tuple[Network, ...]:
+    networks: list[Network] = []
     for value in values:
         try:
             networks.append(ipaddress.ip_network(value, strict=False))
@@ -53,3 +58,40 @@ def resolve_client_ip(
         if not any(ipaddress.ip_address(address) in network for network in networks):
             return address
     return addresses[0]
+
+
+# ---------------------------------------------------------------
+# Privacy-friendly keys: only hashes are ever stored
+# ---------------------------------------------------------------
+
+def _master_secret() -> bytes:
+    secret = os.environ.get("BAN_SECRET")
+    if not secret:
+        raise RuntimeError("Set the BAN_SECRET environment variable before starting the app.")
+    return secret.encode()
+
+
+def validate_ban_secret() -> None:
+    _master_secret()
+
+
+def ban_network(ip: str) -> str:
+    """IPv4 stays as is. IPv6 is cut down to its /64, which is roughly one home."""
+    address = ipaddress.ip_address(canonicalize_ip(ip))
+    if address.version == 6:
+        return str(ipaddress.ip_network(f"{address}/64", strict=False))
+    return str(address)
+
+
+def _hash(key: bytes, kind: str, value: str) -> str:
+    return hmac.new(key, f"{kind}:{value}".encode(), hashlib.sha256).hexdigest()
+
+
+def ip_key(ip: str) -> str:
+    """Hash of the user's network (IPv6 cut to /64). Safe to store."""
+    return _hash(_master_secret(), "ip", ban_network(ip))
+
+
+def device_key(device_id: str) -> str:
+    """Hash of the browser's random device id. Safe to store."""
+    return _hash(_master_secret(), "device", device_id)

@@ -4,6 +4,7 @@ import sqlite3
 from typing import Callable
 
 from .config import ModerationConfig
+from .ip import device_key
 
 
 class BanMixin:
@@ -55,6 +56,16 @@ class BanMixin:
         now = self.clock()
         with self._write() as db:
             return self._active_ban_until(db, ip, now)
+
+    def active_ban_until_for(
+        self, ip: str, device_id: str, whole_home: bool = True
+    ) -> float | None:
+        """Check the device and (optionally) the home network; longest ban wins."""
+        results = [self.active_ban_until(device_key(device_id))]
+        if whole_home:
+            results.append(self.active_ban_until(ip))
+        results = [r for r in results if r is not None]
+        return max(results) if results else None
 
     def _ban_duration(self, count: int) -> float | None:
         rules = sorted(self.config.ban_escalation)

@@ -60,3 +60,19 @@ def initialize_schema(db: sqlite3.Connection, now: float) -> None:
         if statement.strip():
             db.execute(statement)
     db.execute("INSERT OR IGNORE INTO schema_migrations VALUES (?, ?)", (1, now))
+
+    # Version 2: identities are now hashed, so old raw-IP rows are useless
+    # and must not stay on disk.
+    if db.execute("SELECT 1 FROM schema_migrations WHERE version = 2").fetchone() is None:
+        for table in (
+            "ip_moderation",
+            "message_events",
+            "connection_events",
+            "moderation_violations",
+            "ip_moderation_state",
+            "moderation_bans",
+            "moderation_audit_events",
+            "suspicion_scores",
+        ):
+            db.execute(f"DELETE FROM {table}")
+        db.execute("INSERT INTO schema_migrations VALUES (?, ?)", (2, now))

@@ -9,7 +9,7 @@ from pathlib import Path
 from .audit import AuditMixin
 from .bans import BanMixin
 from .config import ModerationConfig
-from .ip import canonicalize_ip
+from .ip import ip_key
 from .rate_limits import RateLimitMixin
 from .retention import RetentionMixin
 from .schema import initialize_schema
@@ -59,9 +59,13 @@ class ModerationStore(AuditMixin, BanMixin, RateLimitMixin, ViolationMixin, Rete
 
     @staticmethod
     def _canonical_ip(ip: str) -> str:
-        """Keep direct administrative calls in the same canonical IP bucket."""
+        """Return the hashed network key. Raw IPs never reach the database."""
 
-        return canonicalize_ip(ip)
+        # Already a hash (for example a device key)? Pass it through untouched.
+        # A real IP address can never be 64 hex characters long, so this is safe.
+        if len(ip) == 64 and all(c in "0123456789abcdef" for c in ip):
+            return ip
+        return ip_key(ip)
 
     @contextmanager
     def _connection(self) -> Iterator[sqlite3.Connection]:

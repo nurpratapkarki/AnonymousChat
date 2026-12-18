@@ -23,6 +23,14 @@ def client(monkeypatch, tmp_path):
         yield c
 
 
+def test_app_startup_requires_ban_secret(monkeypatch):
+    monkeypatch.delenv("BAN_SECRET", raising=False)
+
+    with pytest.raises(RuntimeError, match="Set the BAN_SECRET"):
+        with TestClient(main.app):
+            pass
+
+
 def pair(client, stack):
     """Open two sockets and return them paired, with the greetings consumed."""
     a = stack.enter_context(client.websocket_connect("/ws"))

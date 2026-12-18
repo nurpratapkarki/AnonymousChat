@@ -1,9 +1,21 @@
 from __future__ import annotations
 
+import re
+
 from .config import ModerationConfig
 from .filtering import MessageFilter, _fingerprint
 from .models import ModerationDecision
 from .store import ModerationStore
+
+_DEVICE_ID_RE = re.compile(r"[A-Za-z0-9_-]{16,128}")
+
+
+def _clean_device_id(device_id: str | None) -> str | None:
+    """Accept only a sane-looking id. Anything else is treated as 'no device'."""
+
+    if isinstance(device_id, str) and _DEVICE_ID_RE.fullmatch(device_id):
+        return device_id
+    return None
 
 
 class ModerationEngine:
@@ -14,8 +26,12 @@ class ModerationEngine:
         self.config = config or store.config
         self.filter = MessageFilter(self.config.warning_terms, self.config.blocked_terms)
 
-    def check_ban(self, ip: str) -> ModerationDecision | None:
-        until = self.store.active_ban_until(ip)
+    def check_ban(self, ip: str, device_id: str | None = None) -> ModerationDecision | None:
+        device_id = _clean_device_id(device_id)
+        if device_id is None:
+            until = self.store.active_ban_until(ip)
+        else:
+            until = self.store.active_ban_until_for(ip, device_id)
         if until is None:
             return None
         if until == float("inf"):
@@ -27,8 +43,8 @@ class ModerationEngine:
             retry_after=max(1.0, until - self.store.clock()),
         )
 
-    def check_connection(self, ip: str) -> ModerationDecision:
-        ban = self.check_ban(ip)
+    def check_connection(self, ip: str, device_id: str | None = None) -> ModerationDecision:
+        ban = self.check_ban(ip, device_id)
         if ban is not None:
             return ban
         rate = self.store.check_connection(ip)
@@ -39,14 +55,17 @@ class ModerationEngine:
             retry_after=rate.retry_after,
         )
 
-    def evaluate_message(self, ip: str, text: str) -> ModerationDecision:
+    def evaluate_message(
+        self, ip: str, text: str, device_id: str | None = None
+    ) -> ModerationDecision:
         """Evaluate content first, then persistent anti-spam controls.
 
         Warning terms remain deliverable until a ban triggers. Blocked terms are
         never deliverable. Audits and rate data contain no full message content.
         """
 
-        ban = self.check_ban(ip)
+        device_id = _clean_device_id(device_id)
+        ban = self.check_ban(ip, device_id)
         if ban is not None:
             return ban
         if not isinstance(text, str) or not text:
@@ -60,7 +79,9 @@ class ModerationEngine:
         if filtered.blocked or filtered.warning or filtered.suspicious:
             review = self.store.record_suspicion(ip, filtered)
         if filtered.blocked:
-            violation = self.store.record_violation_detail(ip, "blocked_term", _fingerprint(text))
+            violation = self.store.record_violation_detail(
+                ip, "blocked_term", _fingerprint(text), device_id=device_id
+            )
             retry = (
                 0.0
                 if violation.banned_until is None
@@ -86,7 +107,9 @@ class ModerationEngine:
                     retry_after=rate.retry_after,
                     review_required=review,
                 )
-            violation = self.store.record_violation_detail(ip, "warning_term")
+            violation = self.store.record_violation_detail(
+                ip, "warning_term", device_id=device_id
+            )
             # Preserve established UX: this frame delivers, then a resulting
             # escalation closes the session if required.
             return ModerationDecision(
