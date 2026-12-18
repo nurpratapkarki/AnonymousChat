@@ -296,6 +296,41 @@
     row.classList.add('picker-open');
   }
 
+  // Copies text and says whether it worked. The modern clipboard API only
+  // exists on https pages (and localhost), so fall back to the old method.
+  async function copyText(text) {
+    if (navigator.clipboard && window.isSecureContext) {
+      try {
+        await navigator.clipboard.writeText(text);
+        return true;
+      } catch {
+        /* fall through to the fallback below */
+      }
+    }
+
+    const previous = document.activeElement;
+    const area = document.createElement('textarea');
+    area.value = text;
+    area.setAttribute('readonly', '');
+    area.setAttribute('aria-hidden', 'true');
+    area.style.cssText =
+      'position:fixed;top:0;left:0;width:1px;height:1px;opacity:0;font-size:16px;';
+    document.body.appendChild(area);
+
+    let ok = false;
+    try {
+      area.select();
+      area.setSelectionRange(0, text.length);
+      ok = document.execCommand('copy');
+    } catch {
+      ok = false;
+    }
+
+    area.remove();
+    if (previous && previous.focus) previous.focus({ preventScroll: true });
+    return ok;
+  }
+
   function toolButton(label, text, onClick) {
     const button = document.createElement('button');
     button.type = 'button';
@@ -304,6 +339,56 @@
     button.setAttribute('aria-label', label);
     button.addEventListener('click', onClick);
     return button;
+  }
+
+  /* ---------- MESSENGER-STYLE REPLY REFERENCE ---------- */
+
+  // Small curved reply arrow shown next to the "replied to" line.
+  function replyIcon() {
+    const ns = 'http://www.w3.org/2000/svg';
+    const svg = document.createElementNS(ns, 'svg');
+    svg.setAttribute('viewBox', '0 0 24 24');
+    svg.setAttribute('aria-hidden', 'true');
+
+    const path = document.createElementNS(ns, 'path');
+    path.setAttribute('d', 'M10 9V5l-7 7 7 7v-4.1c5 0 8.5 1.6 11 5.1-1-5-4-10-11-11z');
+    svg.appendChild(path);
+
+    return svg;
+  }
+
+  function replyLabelText(fromMe, targetIsMine) {
+    if (fromMe) {
+      return targetIsMine ? 'You replied to yourself' : 'You replied to Stranger';
+    }
+    return targetIsMine ? 'Stranger replied to you' : 'Stranger replied to themselves';
+  }
+
+  // Builds the label and the quoted bubble that sit above a reply.
+  // Returns null when the message being replied to is not known.
+  function buildReplyRef(replyTo, fromMe) {
+    if (!replyTo || !messageTexts.has(replyTo)) return null;
+
+    const targetIsMine = messageNodes.get(replyTo).classList.contains('mine');
+
+    const ref = document.createElement('div');
+    ref.className = 'reply-ref';
+
+    const label = document.createElement('div');
+    label.className = 'reply-label';
+    const labelText = document.createElement('span');
+    labelText.textContent = replyLabelText(fromMe, targetIsMine);
+    label.append(replyIcon(), labelText);
+
+    const quote = document.createElement('div');
+    quote.className = 'reply-quote';
+    const quoted = document.createElement('span');
+    quoted.className = 'reply-quote-text';
+    quoted.textContent = messageTexts.get(replyTo);
+    quote.appendChild(quoted);
+
+    ref.append(label, quote);
+    return ref;
   }
 
   function addMessage(text, mine, messageId, replyTo, clientId) {
@@ -320,16 +405,9 @@
     bubble.dataset.time = clock();
     if (Number.isInteger(clientId)) bubble.dataset.id = String(clientId);
 
-    if (replyTo && messageTexts.has(replyTo)) {
-      const quote = document.createElement('div');
-      quote.className = 'reply-quote';
-      const author = document.createElement('strong');
-      author.textContent = messageNodes.get(replyTo).classList.contains('mine') ? 'You' : 'Stranger';
-      const quoted = document.createElement('span');
-      quoted.textContent = messageTexts.get(replyTo);
-      quote.append(author, quoted);
-      bubble.appendChild(quote);
-    }
+    // The quoted message lives above the bubble, not inside it.
+    const replyRef = buildReplyRef(replyTo, mine);
+    if (replyRef) row.classList.add('has-reply');
 
     const body = document.createElement('div');
     body.className = 'message-text';
@@ -340,6 +418,8 @@
     const reactions = document.createElement('div');
     reactions.className = 'reaction-list';
     reactions.hidden = true;
+
+    if (replyRef) row.appendChild(replyRef);
     row.append(wrap, reactions);
 
     if (messageId) {
@@ -372,13 +452,23 @@
         closePickers();
         setReply(messageId);
       }));
-      picker.appendChild(toolButton('Copy', '⧉', () => {
-        navigator.clipboard?.writeText(text).catch(() => {});
-        closePickers();
-      }));
+      const copyButton = toolButton('Copy', '⧉', async () => {
+        const ok = await copyText(text);
+
+        // Show the result for a moment so the tap clearly did something
+        copyButton.textContent = ok ? '✓' : '✕';
+        copyButton.setAttribute('aria-label', ok ? 'Copied' : 'Copy failed');
+
+        setTimeout(() => {
+          closePickers();
+          copyButton.textContent = '⧉';
+          copyButton.setAttribute('aria-label', 'Copy');
+        }, 800);
+      });
+      picker.appendChild(copyButton);
 
       wrap.append(tools, picker);
-      addGestures(row, bubble, messageId);
+      addGestures(row, [bubble, replyRef].filter(Boolean), messageId);
     }
 
     const now = Date.now();
@@ -395,8 +485,9 @@
 
     append(row);
 
-    // Group quick back-to-back messages from the same person
-    if (last && last === row.previousElementSibling &&
+    // Group quick back-to-back messages from the same person.
+    // A reply starts its own group so its quoted bubble has room.
+    if (!replyRef && last && last === row.previousElementSibling &&
         last.classList.contains(side) && gap < 60 * 1000) {
       last.classList.add('has-next');
       row.classList.add('has-prev');
@@ -410,7 +501,9 @@
   }
 
   // Touch: long-press opens the picker, swipe right replies.
-  function addGestures(row, bubble, messageId) {
+  // The gesture can start on the bubble or on the quoted bubble above it,
+  // and the whole row (quote, bubble, reactions) slides together.
+  function addGestures(row, targets, messageId) {
     let timer = null;
     let start = null;
     let touch = false;
@@ -418,10 +511,10 @@
     const reset = () => {
       clearTimeout(timer);
       start = null;
-      bubble.style.transform = '';
+      row.style.transform = '';
     };
 
-    bubble.addEventListener('pointerdown', (event) => {
+    const onDown = (event) => {
       touch = event.pointerType !== 'mouse';
       if (!touch) return;
       reset();
@@ -431,30 +524,37 @@
         openPicker(row);
         if (navigator.vibrate) navigator.vibrate(12);
       }, 430);
-    });
+    };
 
-    bubble.addEventListener('pointermove', (event) => {
+    const onMove = (event) => {
       if (!start) return;
       const dx = event.clientX - start.x;
       const dy = event.clientY - start.y;
       if (Math.abs(dx) > 10 || Math.abs(dy) > 10) clearTimeout(timer);
-      bubble.style.transform = dx > 10 && Math.abs(dy) < 42
+      row.style.transform = dx > 10 && Math.abs(dy) < 42
         ? 'translateX(' + Math.min(dx, 64) + 'px)'
         : '';
-    }, { passive: true });
+    };
 
-    bubble.addEventListener('pointerup', (event) => {
+    const onUp = (event) => {
       const swiped = start &&
         event.clientX - start.x > 58 &&
         Math.abs(event.clientY - start.y) < 42;
       reset();
       if (swiped) setReply(messageId);
-    });
+    };
 
-    bubble.addEventListener('pointercancel', reset);
-    bubble.addEventListener('contextmenu', (event) => {
+    const onContext = (event) => {
       if (touch) event.preventDefault();
-    });
+    };
+
+    for (const target of targets) {
+      target.addEventListener('pointerdown', onDown);
+      target.addEventListener('pointermove', onMove, { passive: true });
+      target.addEventListener('pointerup', onUp);
+      target.addEventListener('pointercancel', reset);
+      target.addEventListener('contextmenu', onContext);
+    }
   }
 
   document.addEventListener('pointerdown', (event) => {
