@@ -33,6 +33,7 @@ from .config import ModerationConfig
 from .errors import ModerationStorageError
 from .ip import _trusted_networks, canonicalize_ip, resolve_client_ip
 from .schema import initialize_schema
+from .audit import AuditMixin
 from .models import FilterResult, ModerationDecision, RateLimitResult, ViolationResult
 from .filtering import (
     MessageFilter,
@@ -63,7 +64,7 @@ from .filtering import (
 
 
 
-class ModerationStore:
+class ModerationStore(AuditMixin):
     """SQLite repository for rate events, violations, bans and audits."""
 
     def __init__(
@@ -141,37 +142,7 @@ class ModerationStore:
         with self._write() as db:
             initialize_schema(db, self.clock())
 
-    @staticmethod
-    def _metadata(metadata: Mapping[str, Any] | None) -> str:
-        return json.dumps(metadata or {}, sort_keys=True, separators=(",", ":"), default=str)
 
-    def _audit(
-        self,
-        db: sqlite3.Connection,
-        ip: str,
-        event_type: str,
-        reason: str,
-        now: float,
-        *,
-        duration: float | None = None,
-        source: str = "automatic",
-        metadata: Mapping[str, Any] | None = None,
-    ) -> None:
-        db.execute(
-            """INSERT INTO moderation_audit_events
-            (event_id, ip, event_type, reason, occurred_at, duration, source, metadata_json)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
-            (
-                str(uuid.uuid4()),
-                ip,
-                event_type,
-                reason,
-                now,
-                duration,
-                source,
-                self._metadata(metadata),
-            ),
-        )
 
     def _expire_bans(self, db: sqlite3.Connection, ip: str, now: float) -> None:
         rows = db.execute(
