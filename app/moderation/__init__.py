@@ -37,6 +37,7 @@ from .audit import AuditMixin
 from .bans import BanMixin
 from .rate_limits import RateLimitMixin
 from .violations import ViolationMixin
+from .retention import RetentionMixin
 from .models import FilterResult, ModerationDecision, RateLimitResult, ViolationResult
 from .filtering import (
     MessageFilter,
@@ -67,7 +68,7 @@ from .filtering import (
 
 
 
-class ModerationStore(AuditMixin, BanMixin, RateLimitMixin, ViolationMixin):
+class ModerationStore(AuditMixin, BanMixin, RateLimitMixin, ViolationMixin, RetentionMixin):
     """SQLite repository for rate events, violations, bans and audits."""
 
     def __init__(
@@ -165,46 +166,8 @@ class ModerationStore(AuditMixin, BanMixin, RateLimitMixin, ViolationMixin):
 
 
 
-    def cleanup_expired_data(self) -> dict[str, int]:
-        """Apply retention; active bans are never deleted."""
 
-        now = self.clock()
-        with self._write() as db:
-            deleted = self._cleanup(db, now)
-            self._last_cleanup = now
-            return deleted
 
-    def _maybe_cleanup(self, db: sqlite3.Connection, now: float) -> None:
-        if now - self._last_cleanup >= self.config.cleanup_interval:
-            self._cleanup(db, now)
-            self._last_cleanup = now
-
-    def _cleanup(self, db: sqlite3.Connection, now: float) -> dict[str, int]:
-        cutoff = now - self.config.retention_seconds
-        deleted: dict[str, int] = {}
-        deleted["message_events"] = db.execute(
-            "DELETE FROM message_events WHERE occurred_at < ?", (cutoff,)
-        ).rowcount
-        deleted["connection_events"] = db.execute(
-            "DELETE FROM connection_events WHERE occurred_at < ?", (cutoff,)
-        ).rowcount
-        deleted["moderation_violations"] = db.execute(
-            "DELETE FROM moderation_violations WHERE occurred_at < ?", (cutoff,)
-        ).rowcount
-        deleted["moderation_audit_events"] = db.execute(
-            "DELETE FROM moderation_audit_events WHERE occurred_at < ?", (cutoff,)
-        ).rowcount
-        deleted["suspicion_scores"] = db.execute(
-            "DELETE FROM suspicion_scores WHERE updated_at < ?", (cutoff,)
-        ).rowcount
-        # Expired/revoked historical bans can be pruned; active ones cannot.
-        deleted["moderation_bans"] = db.execute(
-            """DELETE FROM moderation_bans
-            WHERE (revoked_at IS NOT NULL AND revoked_at < ?)
-               OR (ends_at IS NOT NULL AND ends_at < ? AND expired_logged_at IS NOT NULL)""",
-            (cutoff, cutoff),
-        ).rowcount
-        return deleted
 
 
 class ModerationEngine:
