@@ -21,24 +21,14 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-# Kept importable for existing deployments. Prefer ModerationConfig for new code.
-ENGLISH_WARNING_TERMS = ("crap", "damn", "fuck", "fucking", "shit")
-ENGLISH_BLOCKED_TERMS = (
-    "asshole",
-    "bastard",
-    "bitch",
-    "bullshit",
-    "fuck you",
-    "go die",
-    "kill yourself",
-    "motherfucker",
+from .constants import (
+    BAN_DURATIONS,
+    ENGLISH_BLOCKED_TERMS,
+    ENGLISH_WARNING_TERMS,
+    MESSAGE_RULES,
+    NEPALI_BLOCKED_TERMS,
+    NEPALI_WARNING_TERMS,
 )
-NEPALI_WARNING_TERMS: tuple[str, ...] = ()
-NEPALI_BLOCKED_TERMS: tuple[str, ...] = ()
-
-# Compatibility constants; policy is configured through ModerationConfig.
-MESSAGE_RULES = ((5, 5.0), (40, 60.0))
-BAN_DURATIONS = {2: 10 * 60, 3: 10 * 60 * 60, 4: 14 * 24 * 60 * 60}
 
 
 class ModerationStorageError(RuntimeError):
